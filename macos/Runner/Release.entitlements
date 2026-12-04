@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- Direct-distribution observer: Apple's nettop needs access to socket
+         metadata. No admin helper or network/DNS interception is installed. -->
+</dict>
+</plist>

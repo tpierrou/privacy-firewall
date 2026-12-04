@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>com.privacyfirewall.privacyFirewall.macOS.Observer</string>
+  <key>CFBundleExecutable</key><string>PrivacyFirewallObserver</string>
+  <key>CFBundleName</key><string>Privacy Firewall Observer</string>
+  <key>CFBundlePackageType</key><string>SYSX</string>
+  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleVersion</key><string>5</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>NSSystemExtensionUsageDescription</key>
+  <string>Review connection hostnames locally and test blocking selected analytics domains using your existing DNS resolver.</string>
+  <key>NetworkExtension</key><dict>
+    <key>NEMachServiceName</key><string>REPLACE_TEAM.com.privacyfirewall.privacyFirewall.macOS.Observer</string>
+    <key>NEProviderClasses</key><dict>
+      <key>com.apple.networkextension.dns-proxy</key><string>DNSProxyProvider</string>
+      <key>com.apple.networkextension.filter-data</key><string>ObservationProvider</string>
+    </dict>
+  </dict>
+</dict></plist>

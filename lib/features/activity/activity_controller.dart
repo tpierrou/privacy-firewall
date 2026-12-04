@@ -1,0 +1,105 @@
+import 'dart:async';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import '../../domain/activity/observation_snapshot.dart';
+import '../../platform/desktop/native_desktop_service.dart';
+
+class ActivityController extends ChangeNotifier {
+  ActivityController(this.service);
+  final NativeDesktopService service;
+  ObservationSnapshot? snapshot;
+  String? message;
+  String? readError;
+  bool busy = false;
+  bool _refreshing = false;
+  bool _disposed = false;
+  int _generation = 0;
+  Timer? _timer;
+
+  Future<void> initialize() async {
+    await refresh();
+    if (_disposed) return;
+    _timer = Timer.periodic(const Duration(seconds: 2), (_) {
+      if (snapshot?.running == true || snapshot?.extensionBundled == true) {
+        unawaited(refresh());
+      }
+    });
+  }
+
+  Future<void> refresh() async {
+    if (_disposed || _refreshing || busy) return;
+    _refreshing = true;
+    final generation = _generation;
+    try {
+      final value = await service.getObservationSnapshot();
+      if (!_disposed && generation == _generation) {
+        snapshot = value;
+        readError = null;
+      }
+    } catch (_) {
+      if (!_disposed && generation == _generation) {
+        readError =
+            'Could not read the native collector. Existing records may be stale; no zero-activity claim is made.';
+      }
+    } finally {
+      _refreshing = false;
+      if (!_disposed) {
+        notifyListeners();
+        if (generation != _generation && !busy) unawaited(refresh());
+      }
+    }
+  }
+
+  Future<void> start(String mode) =>
+      _execute(() => service.startObservation(mode));
+  Future<void> startDNSTrial() => _execute(service.startDNSTrial);
+  Future<void> stopDNSTrial() => _execute(service.stopDNSTrial);
+  Future<void> stop() => _execute(service.stopObservation);
+  Future<void> clear() => _execute(service.clearObservationHistory);
+  Future<void> activate() => _execute(service.activateDomainObserver);
+  Future<void> disableObserver() => _execute(service.disableDomainObserver);
+  Future<void> addFlag(
+    String pattern,
+    String name, {
+    String category = 'User-defined',
+  }) => _execute(() async {
+    await service.addFlag(pattern: pattern, name: name, category: category);
+  });
+  Future<void> removeFlag(String id) => _execute(() => service.removeFlag(id));
+
+  Future<void> _execute(Future<void> Function() operation) async {
+    if (busy || _disposed) return;
+    _generation++;
+    busy = true;
+    message = null;
+    notifyListeners();
+    try {
+      await operation();
+    } on PlatformException catch (error) {
+      if (!_disposed) message = error.message ?? 'The native operation failed.';
+    } catch (_) {
+      if (!_disposed) {
+        message =
+            'The operation failed. Check the domain/IP input or signed observer setup.';
+      }
+    } finally {
+      busy = false;
+      if (!_disposed) {
+        // An older read can still be in flight. Its generation is invalidated;
+        // the next poll will reconcile if this immediate refresh is skipped.
+        await refresh();
+        if (!_disposed) notifyListeners();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _generation++;
+    _timer?.cancel();
+    // The native session has an explicit Stop control and is also stopped when
+    // the Mac app terminates. Widget disposal alone does not change OS settings.
+    super.dispose();
+  }
+}
