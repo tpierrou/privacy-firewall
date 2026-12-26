@@ -70,8 +70,8 @@ void main() {
 
         await tester.pumpWidget(const PrivacyFirewallApp());
         await tester.pumpAndSettle();
-        expect(find.text('Blocking off · Observation only'), findsOneWidget);
-        expect(find.text('Collecting locally'), findsOneWidget);
+        expect(find.text('Observing only'), findsOneWidget);
+        expect(find.text('Stop'), findsOneWidget);
         await tester.pumpWidget(const SizedBox());
       } finally {
         await service.stopObservation();

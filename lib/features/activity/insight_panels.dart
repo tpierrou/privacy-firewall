@@ -104,16 +104,23 @@ class ActivityTimeline extends StatelessWidget {
     final minutes = snapshot.retentionSeconds ~/ 60;
     // A stopped session remains anchored to its most recent observation.
     final intervals = timelineIntervals(sample ?? DateTime.now(), minutes, 15);
-    final counts = [
-      for (final interval in intervals)
-        snapshot.connections.where(interval.includes).length,
-    ];
-    final blocked = [
-      for (final interval in intervals)
-        snapshot.connections
-            .where((row) => row.blocked && interval.includes(row))
-            .length,
-    ];
+    final counts = List.filled(intervals.length, 0);
+    final blocked = List.filled(intervals.length, 0);
+    final start = intervals.first.start;
+    final end = intervals.last.end;
+    final binWidth = intervals.first.end.difference(start).inMicroseconds;
+    if (binWidth > 0) {
+      for (final record in snapshot.connections) {
+        final time = record.lastSeen;
+        if (time.isBefore(start) || time.isAfter(end)) continue;
+        final bin = math.min(
+          time.difference(start).inMicroseconds ~/ binWidth,
+          intervals.length - 1,
+        );
+        counts[bin]++;
+        if (record.blocked) blocked[bin]++;
+      }
+    }
     final peak = counts.fold(0, math.max);
     const pale = Color(0xffcadfd5);
     return Container(
@@ -236,7 +243,9 @@ class ActivityTimeline extends StatelessWidget {
             children: [
               Text(
                 sample == null
-                    ? '$minutes min window'
+                    ? minutes % 60 == 0
+                          ? '${minutes ~/ 60}-hour window'
+                          : '$minutes min window'
                     : clockLabel(intervals.first.start),
                 style: const TextStyle(color: pale, fontSize: 12),
               ),

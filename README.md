@@ -4,7 +4,17 @@ An open-source-oriented, local-first privacy firewall project.
 
 ## macOS: start here
 
-In the signed macOS app, **Start observation** collects ordinary DNS queries locally on macOS 15 or later and forwards them to their original resolver. **Stop observation** turns off the app’s DNS proxy. Enable the optional connection filter for socket records, or choose **Live IP snapshots** to observe without changing DNS settings. The dashboard ranks apps by flagged or blocked activity. **Overview → Test DNS blocking** runs a two-minute test for five analytics hosts and a reserved test domain. [Mac testing guide](docs/macos-dns-test.md)
+Open **Protection**, choose a mode and click **Start**. The app opens stopped with **Observe only** selected. To change modes, click **Stop** first.
+
+| Mode | Blocks listed domains | Adds activity to the dashboard |
+| --- | --- | --- |
+| Observe only | No | Yes |
+| Block only | Yes | No |
+| Block & observe | Yes | Yes |
+
+On macOS 15 or later the signed app uses the Mac’s DNS proxy slot and forwards allowed lookups to their original resolver. Blocking covers five analytics hosts and a reserved test domain. Personal flags only highlight matches. Under **Advanced options**, select **Live IP snapshots** in Observe only mode to leave DNS unchanged, configure the optional connection filter or adjust activity retention.
+
+By default, recent activity stays in memory for up to six hours or 30,000 records. Flagged and blocked records are stored locally for up to 30 days, subject to the archive size limits. [Mac testing guide](docs/macos-dns-test.md)
 
 The observer package includes a matching extension for each host architecture. Runtime testing has been on Apple silicon.
 

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -28,6 +29,98 @@ void main() {
     expect(snapshot.knownHostnames, 0);
     expect(snapshot.connections.single.hostname, isNull);
     expect(snapshot.connections.single.destination, '192.0.2.1');
+  });
+
+  test('recent snapshots accept the selected limit up to 60,000 records', () {
+    final payload = observationFixture(sampled: true);
+    final rows = List.filled(30000, connectionFixture(), growable: true);
+    payload['connections'] = rows;
+    expect(ObservationSnapshot.fromMap(payload).connections.length, 30000);
+    rows.add(connectionFixture());
+    expect(() => ObservationSnapshot.fromMap(payload), throwsFormatException);
+    payload['capacity'] = 60000;
+    rows.addAll(List.filled(29999, connectionFixture()));
+    expect(ObservationSnapshot.fromMap(payload).connections.length, 60000);
+    rows.add(connectionFixture());
+    expect(() => ObservationSnapshot.fromMap(payload), throwsFormatException);
+  });
+
+  testWidgets('advanced settings warn before applying higher limits', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const applyMethod = 'setActivityRecordLimits';
+    final applied = <Object?>[];
+    var recent = 30000;
+    var saved = 10000;
+    var recentMinutes = 360;
+    var savedDays = 30;
+    var savedMiB = 32;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          if (call.method == applyMethod) {
+            applied.add(call.arguments);
+            recent = call.arguments['recent'] as int;
+            saved = call.arguments['saved'] as int;
+            recentMinutes = call.arguments['recentMinutes'] as int;
+            savedDays = call.arguments['savedDays'] as int;
+            savedMiB = call.arguments['savedMiB'] as int;
+            return null;
+          }
+          return {
+            ...observationFixture(),
+            'capacity': recent,
+            'archiveCapacity': saved,
+            'retentionSeconds': recentMinutes * 60,
+            'archiveDays': savedDays,
+            'archiveMiB': savedMiB,
+            'archiveAvailable': true,
+          };
+        });
+    await tester.pumpWidget(const MaterialApp(home: ActivityDashboardScreen()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Advanced settings'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('30,000 records (default)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('60,000 records').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('6 hours (default)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('12 hours').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('30 days (default)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('60 days').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('32 MiB (default)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('16 MiB').last);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Higher limits use more RAM'), findsOneWidget);
+    expect(applied, isEmpty);
+    expect(find.textContaining('immediately removes'), findsOneWidget);
+    await tester.tap(find.text('Apply and trim'));
+    await tester.pumpAndSettle();
+    expect(applied, [
+      {
+        'recent': 60000,
+        'recentMinutes': 720,
+        'saved': 10000,
+        'savedDays': 60,
+        'savedMiB': 16,
+      },
+    ]);
+    await tester.tap(find.byTooltip('Advanced settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('60,000 records'), findsOneWidget);
+    expect(find.text('12 hours'), findsOneWidget);
+    expect(find.text('60 days'), findsOneWidget);
+    expect(find.text('16 MiB'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
   });
 
   test('missing data is not decoded as zero measured activity', () {
@@ -135,16 +228,24 @@ void main() {
         const MaterialApp(home: ActivityDashboardScreen()),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Start observation'));
+      await tester.tap(find.text('Start'));
       await tester.pumpAndSettle();
       expect(actions.single.method, 'startObservation');
       expect(actions.single.arguments, {'mode': 'networkExtension'});
+      await tester.tap(find.text('Overview'));
+      await tester.pumpAndSettle();
       final app = find.widgetWithText(ListTile, 'Test application');
       await tester.scrollUntilVisible(
         app,
         300,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
       );
+      await tester.pumpAndSettle();
       await tester.tap(app);
       await tester.pumpAndSettle();
       expect(
@@ -157,8 +258,14 @@ void main() {
       await tester.scrollUntilVisible(
         heading,
         250,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
       );
+      await tester.pumpAndSettle();
       await tester.tap(heading);
       await tester.pumpAndSettle();
       expect(
@@ -201,7 +308,12 @@ void main() {
       await tester.scrollUntilVisible(
         tile,
         200,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
       );
       await tester.tap(find.text('Test endpoint'));
       await tester.pumpAndSettle();
@@ -228,7 +340,9 @@ void main() {
         const MaterialApp(home: ActivityDashboardScreen()),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Blocking off · Observation only'), findsOneWidget);
+      expect(find.text('Stopped'), findsOneWidget);
+      await tester.tap(find.text('Overview'));
+      await tester.pumpAndSettle();
       expect(find.text('Unavailable'), findsNothing);
       await tester.tap(find.text('Activity'));
       await tester.pumpAndSettle();
@@ -253,7 +367,7 @@ void main() {
   );
 
   testWidgets(
-    'DNS test requires an explicit start and reports refusals separately',
+    'DNS blocking requires explicit activation and can be turned off',
     (tester) async {
       tester.view.physicalSize = const Size(1200, 1000);
       tester.view.devicePixelRatio = 1;
@@ -262,15 +376,22 @@ void main() {
       var starts = 0;
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, (call) async {
-            if (call.method == 'startDNSTrial') {
+            if (call.method == 'enableDNSBlocking') {
+              expect(call.arguments, {'recordActivity': true});
               starts++;
               return null;
             }
+            if (call.method == 'stopObservation') {
+              starts--;
+              return null;
+            }
             return {
-              ...observationFixture(sampled: true),
+              ...observationFixture(sampled: true, running: starts > 0),
+              'mode': 'networkExtension',
+              'extensionBundled': true,
               'dnsAvailable': true,
               'dnsReady': starts > 0,
-              'dnsDeadline': starts > 0 ? 1793750520 : null,
+              'dnsBlockingEnabled': starts > 0,
               'connections': [
                 {
                   ...connectionFixture(),
@@ -288,23 +409,206 @@ void main() {
         const MaterialApp(home: ActivityDashboardScreen()),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Test DNS blocking'));
+      await tester.tap(find.text('Observe only'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Block & observe').last);
+      await tester.pumpAndSettle();
+      expect(starts, 0);
+      await tester.tap(find.text('Start'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       expect(starts, 0);
-      await tester.tap(find.text('Test DNS blocking'));
+      await tester.tap(find.text('Start'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Start two-minute test'));
+      await tester.tap(find.text('Turn on blocking'));
       await tester.pumpAndSettle();
       expect(starts, 1);
-      expect(find.text('DNS blocking test active'), findsOneWidget);
+      expect(find.text('Blocking & observing'), findsOneWidget);
       await tester.tap(find.text('Activity'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('blocked.privacy-firewall.test · DNS'));
       await tester.pumpAndSettle();
       expect(find.text('DNS query · Refused locally'), findsOneWidget);
       expect(find.textContaining('DNS question'), findsWidgets);
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Stop'));
+      await tester.pumpAndSettle();
+      expect(starts, 0);
+
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets('block only starts without recording and stops from Activity', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(640, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var active = false;
+    var ready = false;
+    final actions = <MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          if (call.method != 'getObservationSnapshot') {
+            actions.add(call);
+            active = call.method == 'enableDNSBlocking';
+            return null;
+          }
+          return {
+            ...observationFixture(running: active),
+            'mode': 'networkExtension',
+            'extensionBundled': true,
+            'dnsAvailable': true,
+            'dnsNeedsCleanup': active,
+            'dnsBlockingEnabled': active,
+            'blockOnly': active,
+            'dnsReady': ready,
+          };
+        });
+    await tester.pumpWidget(const MaterialApp(home: ActivityDashboardScreen()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Observe only'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Block only').last);
+    await tester.pumpAndSettle();
+    expect(actions, isEmpty);
+    await tester.tap(find.text('Start'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('No new activity will be recorded'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Turn on blocking'));
+    await tester.pumpAndSettle();
+    expect(actions.single.method, 'enableDNSBlocking');
+    expect(actions.single.arguments, {'recordActivity': false});
+    expect(find.text('Waiting for DNS…'), findsOneWidget);
+    ready = true;
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(find.text('Blocking only'), findsOneWidget);
+    await tester.tap(find.text('Activity'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('This view shows earlier activity'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Stop'));
+    await tester.pumpAndSettle();
+    expect(actions.last.method, 'stopObservation');
+    expect(active, isFalse);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('advanced IP snapshots skip DNS setup', (tester) async {
+    final actions = <MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          if (call.method != 'getObservationSnapshot') {
+            actions.add(call);
+            return null;
+          }
+          return {
+            ...observationFixture(),
+            'extensionBundled': true,
+            'dnsAvailable': true,
+          };
+        });
+    await tester.pumpWidget(const MaterialApp(home: ActivityDashboardScreen()));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Advanced options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Advanced options'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Live IP snapshots'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Live IP snapshots'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Start'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Start'));
+    await tester.pumpAndSettle();
+    expect(actions.single.method, 'startObservation');
+    expect(actions.single.arguments, {'mode': 'nettopSnapshot'});
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('pending setup can be cancelled and failed cleanup retried', (
+    tester,
+  ) async {
+    var stops = 0;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'stopObservation') {
+            stops++;
+            return null;
+          }
+          return {
+            ...observationFixture(),
+            'extensionBundled': true,
+            'dnsAvailable': true,
+            'dnsBusy': stops == 0,
+            'dnsNeedsCleanup': stops == 1,
+          };
+        });
+    await tester.pumpWidget(const MaterialApp(home: ActivityDashboardScreen()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel setup'));
+    await tester.pumpAndSettle();
+    expect(find.text('Start'), findsNothing);
+    await tester.tap(find.text('Retry cleanup'));
+    await tester.pumpAndSettle();
+    expect(stops, 2);
+    expect(find.text('Start'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
+    'saved history switches application rankings and loads on demand',
+    (tester) async {
+      tester.view.physicalSize = const Size(1200, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      var archiveReads = 0;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            if (call.method == 'getArchivedActivity') {
+              archiveReads++;
+              return jsonEncode([
+                {
+                  ...connectionFixture(),
+                  'appName': 'Historical app',
+                  'lastSeen':
+                      DateTime.now()
+                          .subtract(const Duration(days: 3))
+                          .millisecondsSinceEpoch /
+                      1000,
+                },
+              ]);
+            }
+            return {
+              ...observationFixture(sampled: true),
+              'archiveAvailable': true,
+            };
+          });
+      await tester.pumpWidget(
+        const MaterialApp(home: ActivityDashboardScreen()),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Applications'));
+      await tester.pumpAndSettle();
+      expect(find.text('Test application'), findsOneWidget);
+      expect(archiveReads, 0);
+      await tester.tap(find.text('30-day flagged history'));
+      await tester.pumpAndSettle();
+      expect(find.text('Historical app'), findsOneWidget);
+      expect(find.text('Test application'), findsNothing);
+      expect(archiveReads, 1);
       await tester.pumpWidget(const SizedBox());
     },
   );
@@ -323,6 +627,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Stopped'), findsOneWidget);
+      await tester.tap(find.text('Overview'));
+      await tester.pumpAndSettle();
       expect(find.text('Unavailable'), findsWidgets);
       expect(find.text('0'), findsNothing);
       await tester.tap(find.text('Flags'));

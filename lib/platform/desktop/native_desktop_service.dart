@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
 import '../../domain/activity/observation_snapshot.dart';
 
@@ -16,10 +18,36 @@ class NativeDesktopService {
     return ObservationSnapshot.fromMap(payload ?? const {});
   }
 
+  Future<List<ObservedConnection>> getArchivedActivity() async {
+    final json = await _channel.invokeMethod<String>('getArchivedActivity');
+    final records = jsonDecode(json ?? 'null');
+    if (records is! List ||
+        records.length > ObservationSnapshot.maximumArchiveCapacity) {
+      throw const FormatException('Invalid saved activity.');
+    }
+    return records
+        .map(
+          (row) =>
+              ObservedConnection.fromMap(Map<String, Object?>.from(row as Map)),
+        )
+        .toList(growable: false);
+  }
+
+  Future<void> setActivityRecordLimits(ActivityRetentionLimits limits) =>
+      _channel.invokeMethod<void>('setActivityRecordLimits', {
+        'recent': limits.recent,
+        'recentMinutes': limits.recentMinutes,
+        'saved': limits.saved,
+        'savedDays': limits.savedDays,
+        'savedMiB': limits.savedMiB,
+      });
+
   Future<void> startObservation(String mode) =>
       _channel.invokeMethod<void>('startObservation', {'mode': mode});
-  Future<void> startDNSTrial() => _channel.invokeMethod<void>('startDNSTrial');
-  Future<void> stopDNSTrial() => _channel.invokeMethod<void>('stopDNSTrial');
+  Future<void> enableDNSBlocking({required bool recordActivity}) =>
+      _channel.invokeMethod<void>('enableDNSBlocking', {
+        'recordActivity': recordActivity,
+      });
   Future<void> stopObservation() =>
       _channel.invokeMethod<void>('stopObservation');
   Future<void> clearObservationHistory() =>

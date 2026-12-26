@@ -10,6 +10,11 @@ class ActivityController extends ChangeNotifier {
   ObservationSnapshot? snapshot;
   String? message;
   String? readError;
+  List<ObservedConnection> archivedRecords = const [];
+  bool viewingArchive = false;
+  bool loadingArchive = false;
+  String? archiveError;
+  int _archiveRequest = 0;
   bool busy = false;
   bool _refreshing = false;
   bool _disposed = false;
@@ -20,7 +25,9 @@ class ActivityController extends ChangeNotifier {
     await refresh();
     if (_disposed) return;
     _timer = Timer.periodic(const Duration(seconds: 2), (_) {
-      if (snapshot?.running == true || snapshot?.extensionBundled == true) {
+      if (snapshot?.running == true ||
+          snapshot?.extensionBundled == true ||
+          snapshot?.connections.isNotEmpty == true) {
         unawaited(refresh());
       }
     });
@@ -50,12 +57,61 @@ class ActivityController extends ChangeNotifier {
     }
   }
 
+  void selectHistory(bool archive) {
+    viewingArchive = archive;
+    if (archive) {
+      refreshArchive();
+    } else {
+      _archiveRequest++;
+      loadingArchive = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> refreshArchive() async {
+    if (_disposed || !viewingArchive) return;
+    final request = ++_archiveRequest;
+    loadingArchive = true;
+    archiveError = null;
+    notifyListeners();
+    try {
+      final rows = await service.getArchivedActivity();
+      if (!_disposed && request == _archiveRequest) archivedRecords = rows;
+    } catch (_) {
+      if (!_disposed && request == _archiveRequest) {
+        archiveError = 'Could not load saved flagged activity.';
+      }
+    } finally {
+      if (!_disposed && request == _archiveRequest) {
+        loadingArchive = false;
+        notifyListeners();
+      }
+    }
+  }
+
   Future<void> start(String mode) =>
       _execute(() => service.startObservation(mode));
-  Future<void> startDNSTrial() => _execute(service.startDNSTrial);
-  Future<void> stopDNSTrial() => _execute(service.stopDNSTrial);
+  Future<void> enableDNSBlocking({required bool recordActivity}) =>
+      _execute(() => service.enableDNSBlocking(recordActivity: recordActivity));
   Future<void> stop() => _execute(service.stopObservation);
-  Future<void> clear() => _execute(service.clearObservationHistory);
+  Future<void> clear() => _execute(() async {
+    _archiveRequest++;
+    archivedRecords = const [];
+    loadingArchive = false;
+    try {
+      await service.clearObservationHistory();
+    } finally {
+      if (viewingArchive) await refreshArchive();
+    }
+  });
+  Future<void> updateActivityLimits(ActivityRetentionLimits limits) =>
+      _execute(() async {
+        await service.setActivityRecordLimits(limits);
+        _archiveRequest++;
+        archivedRecords = const [];
+        loadingArchive = false;
+        if (viewingArchive) await refreshArchive();
+      });
   Future<void> activate() => _execute(service.activateDomainObserver);
   Future<void> disableObserver() => _execute(service.disableDomainObserver);
   Future<void> addFlag(

@@ -20,9 +20,10 @@ class MainFlutterWindow: NSWindow {
     super.awakeFromNib()
   }
 
+  var dnsBlockingEnabled: Bool { firewallBridge?.dnsBlockingEnabled == true }
   var needsDNSCleanup: Bool { firewallBridge?.needsDNSCleanup ?? false }
-  func finishDNSTrial() async -> Bool {
-    await firewallBridge?.finishDNSTrial()
+  func finishDNSSession() async -> Bool {
+    await firewallBridge?.finishDNSSession()
     return !needsDNSCleanup
   }
   func stopObservation() { firewallBridge?.shutdown() }

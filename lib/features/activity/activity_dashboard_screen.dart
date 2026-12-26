@@ -3,7 +3,9 @@ import '../../domain/activity/observation_snapshot.dart';
 import '../../domain/activity/session_insights.dart';
 import '../../platform/desktop/native_desktop_service.dart';
 import 'activity_controller.dart';
+import 'advanced_settings_dialog.dart';
 import 'insight_panels.dart';
+import 'protection_panel.dart';
 import 'record_details.dart';
 
 class ActivityDashboardScreen extends StatefulWidget {
@@ -18,6 +20,7 @@ class ActivityDashboardScreen extends StatefulWidget {
 }
 
 enum _Page {
+  protection('Protection', Icons.shield_outlined),
   overview('Overview', Icons.space_dashboard_outlined),
   activity('Activity', Icons.format_list_bulleted),
   services('Destinations', Icons.hub_outlined),
@@ -35,11 +38,12 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
   final _search = TextEditingController();
   final _pattern = TextEditingController();
   final _name = TextEditingController();
-  _Page _page = _Page.overview;
+  _Page _page = _Page.protection;
   bool _byService = true;
   String? _category;
   String _flagCategory = 'User-defined';
-  String? _mode;
+  ProtectionMode _selection = ProtectionMode.observeOnly;
+  bool _ipOnly = false;
   int _shown = 60;
   RecordFilter _filter = RecordFilter.all;
   int _activityVisit = 0;
@@ -139,7 +143,8 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
                     _toolbar(s),
                     if (_controller.readError ??
                             _controller.message ??
-                            s?.lastError
+                            s?.lastError ??
+                            s?.dnsNotice
                         case final error?)
                       Container(
                         width: double.infinity,
@@ -175,6 +180,7 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
                       NavigationDestination(
                         icon: Icon(p.icon),
                         label: switch (p) {
+                          _Page.services => 'Hosts',
                           _Page.flags => 'Flags',
                           _Page.apps => 'Apps',
                           _ => p.label,
@@ -188,7 +194,7 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
   );
 
   Widget _sidebar() => Container(
-    width: 192,
+    width: 212,
     color: const Color(0xff102f2b),
     padding: const EdgeInsets.fromLTRB(12, 26, 12, 16),
     child: Column(
@@ -198,7 +204,12 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
           padding: EdgeInsets.only(left: 8),
           child: Row(
             children: [
-              Icon(Icons.shield_outlined, color: mint, size: 31),
+              Image(
+                image: AssetImage('assets/privacy_firewall_logo.png'),
+                width: 31,
+                height: 31,
+                excludeFromSemantics: true,
+              ),
               SizedBox(width: 9),
               Flexible(
                 child: Text(
@@ -214,35 +225,46 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
           ),
         ),
         const SizedBox(height: 32),
-        for (final p in _Page.values)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 5),
-            child: Material(
-              color: _page == p ? const Color(0xffd0eedc) : Colors.transparent,
-              borderRadius: BorderRadius.circular(9),
-              clipBehavior: Clip.antiAlias,
-              child: ListTile(
-                dense: true,
-                selected: _page == p,
-                iconColor: Colors.white70,
-                textColor: Colors.white,
-                selectedColor: forest,
-                leading: Icon(p.icon, size: 20),
-                horizontalTitleGap: 10,
-                minLeadingWidth: 20,
-                contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-                title: Text(
-                  p.label,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 14,
+        Expanded(
+          child: SingleChildScrollView(
+            child: Column(
+              children: [
+                for (final p in _Page.values)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 5),
+                    child: Material(
+                      color: _page == p
+                          ? const Color(0xffd0eedc)
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(9),
+                      clipBehavior: Clip.antiAlias,
+                      child: ListTile(
+                        dense: true,
+                        selected: _page == p,
+                        iconColor: Colors.white70,
+                        textColor: Colors.white,
+                        selectedColor: forest,
+                        leading: Icon(p.icon, size: 20),
+                        horizontalTitleGap: 10,
+                        minLeadingWidth: 20,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                        ),
+                        title: Text(
+                          p.label,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 14,
+                          ),
+                        ),
+                        onTap: () => setState(() => _page = p),
+                      ),
+                    ),
                   ),
-                ),
-                onTap: () => setState(() => _page = p),
-              ),
+              ],
             ),
           ),
-        const Spacer(),
+        ),
         const Divider(color: Color(0xff3d5952)),
         const Padding(
           padding: EdgeInsets.symmetric(vertical: 8, horizontal: 7),
@@ -252,7 +274,7 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
               SizedBox(width: 10),
               Flexible(
                 child: Text(
-                  'Local session memory',
+                  'Stored on this Mac',
                   style: TextStyle(color: Colors.white70, fontSize: 12),
                 ),
               ),
@@ -264,95 +286,62 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
   );
 
   Widget _toolbar(ObservationSnapshot? s) {
-    final selectedMode =
-        _mode ??
-        (s?.extensionBundled == true ? 'networkExtension' : 'nettopSnapshot');
-    final canStop = s != null && (s.running || s.dnsBusy || s.dnsNeedsCleanup);
-    final status = s == null
-        ? 'Reading status…'
-        : !s.running
-        ? 'Stopped'
-        : s.lastError != null
-        ? 'Collector needs attention'
-        : !s.hasSample
-        ? 'Waiting for first sample…'
-        : 'Collecting locally';
+    final onProtection = _page == _Page.protection;
+    final status = _controller.readError != null
+        ? 'Status unavailable'
+        : s?.statusLabel ?? 'Reading status…';
     return Material(
       color: Colors.white,
       child: Container(
-        width: double.infinity,
         decoration: const BoxDecoration(
           border: Border(bottom: BorderSide(color: hairline)),
         ),
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-        child: Wrap(
-          spacing: 14,
-          runSpacing: 6,
-          crossAxisAlignment: WrapCrossAlignment.center,
+        child: Row(
           children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.circle,
-                  size: 9,
-                  color: status == 'Collecting locally'
-                      ? const Color(0xff387957)
-                      : muted,
-                ),
-                const SizedBox(width: 7),
-                Text(
-                  status,
-                  style: const TextStyle(fontWeight: FontWeight.w600),
-                ),
-              ],
-            ),
-            DropdownButtonHideUnderline(
-              child: DropdownButton<String>(
-                isDense: true,
-                value: s?.running == true ? s!.mode : selectedMode,
-                items: const [
-                  DropdownMenuItem(
-                    value: 'nettopSnapshot',
-                    child: Text('Live IP snapshots'),
+            if (onProtection)
+              const Expanded(
+                child: Text(
+                  'Network protection',
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                    color: forest,
                   ),
-                  DropdownMenuItem(
-                    value: 'networkExtension',
-                    child: Text('Signed domain observer'),
+                ),
+              )
+            else ...[
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: () => setState(() => _page = _Page.protection),
+                    icon: Icon(
+                      s?.dnsBlockingEnabled == true
+                          ? Icons.shield_outlined
+                          : s?.running == true
+                          ? Icons.visibility_outlined
+                          : Icons.power_settings_new,
+                    ),
+                    label: Text('$status  ·  Open controls'),
                   ),
-                ],
-                onChanged:
-                    _controller.busy || s?.dnsBusy == true || s?.running == true
-                    ? null
-                    : (v) => setState(() => _mode = v!),
+                ),
               ),
-            ),
-            FilledButton.icon(
-              onPressed:
-                  _controller.busy ||
-                      s == null ||
-                      (!s.running &&
-                          selectedMode == 'networkExtension' &&
-                          !s.extensionBundled)
+              if (s != null && s.canStop)
+                OutlinedButton.icon(
+                  onPressed: _controller.busy ? null : _controller.stop,
+                  icon: const Icon(Icons.stop_rounded),
+                  label: Text(s.stopLabel),
+                ),
+              const SizedBox(width: 8),
+            ],
+            IconButton(
+              onPressed: s == null || _controller.busy
                   ? null
-                  : canStop
-                  ? _controller.stop
-                  : () => _controller.start(selectedMode),
-              icon: Icon(canStop ? Icons.pause : Icons.play_arrow, size: 18),
-              label: Text(canStop ? 'Stop observation' : 'Start observation'),
+                  : () => _openAdvancedSettings(s),
+              tooltip: 'Advanced settings',
+              icon: const Icon(Icons.settings_outlined, size: 20),
             ),
-            if (s?.dnsAvailable == true &&
-                selectedMode == 'networkExtension' &&
-                s?.running == false &&
-                s?.dnsBusy == false)
-              const Text(
-                'Uses the Mac’s DNS proxy slot and forwards lookups to your existing resolver.',
-              ),
-            if (s?.dnsDeadline != null && _page != _Page.overview)
-              TextButton(
-                onPressed: _controller.stopDNSTrial,
-                child: const Text('Turn off DNS test'),
-              ),
             IconButton(
               onPressed: _controller.refresh,
               tooltip: 'Refresh observation status',
@@ -365,16 +354,78 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
   }
 
   Widget _content(ObservationSnapshot s) {
+    final showsRecords = _page != _Page.flags && _page != _Page.protection;
+    final archived = showsRecords && _controller.viewingArchive;
+    final archiveCutoff = DateTime.now().subtract(
+      Duration(days: s.archiveDays),
+    );
+    final records = archived
+        ? _controller.archivedRecords
+              .where((row) => !row.lastSeen.isBefore(archiveCutoff))
+              .toList()
+        : s.connections;
     final children = switch (_page) {
-      _Page.overview => _overview(s, SessionInsights(s.connections)),
-      _Page.activity => _activity(s),
-      _Page.apps => _applications(s),
-      _Page.services => _destinations(s, SessionInsights(s.connections)),
+      _Page.protection => [_protection(s)],
+      _Page.overview => _overview(s, records, SessionInsights(records)),
+      _Page.activity => _activity(records),
+      _Page.apps => _applications(records),
+      _Page.services => _destinations(s, SessionInsights(records)),
       _Page.flags => _sources(s),
     };
+    if (showsRecords && s.archiveAvailable) {
+      children.insertAll(0, [
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            ChoiceChip(
+              label: const Text('Recent activity'),
+              selected: !archived,
+              onSelected: (_) => _controller.selectHistory(false),
+            ),
+            ChoiceChip(
+              label: Text('${s.archiveDays}-day flagged history'),
+              selected: archived,
+              onSelected: (_) => _controller.selectHistory(true),
+            ),
+            if (archived)
+              IconButton(
+                tooltip: 'Refresh saved activity',
+                onPressed: _controller.loadingArchive || _controller.busy
+                    ? null
+                    : _controller.refreshArchive,
+                icon: const Icon(Icons.refresh),
+              ),
+          ],
+        ),
+        if (archived)
+          Text(
+            'Saved on this Mac · Flagged or blocked when saved · Up to '
+            '${MaterialLocalizations.of(context).formatDecimal(s.archiveCapacity)} records or ${s.archiveMiB} MiB',
+          ),
+        if (_controller.loadingArchive) const LinearProgressIndicator(),
+        if (archived && _controller.archiveError != null)
+          Text(_controller.archiveError!),
+        const SizedBox(height: 12),
+      ]);
+    }
+    if (s.blockOnly && showsRecords) {
+      children.insert(
+        0,
+        const Padding(
+          padding: EdgeInsets.only(bottom: 12),
+          child: Text(
+            'Block only is on. This view shows earlier activity. No new records are being saved.',
+            style: TextStyle(color: forest, fontWeight: FontWeight.w600),
+          ),
+        ),
+      );
+    }
     return ListView.builder(
       key: PageStorageKey((
         _page,
+        archived,
         _page == _Page.activity
             ? _activityVisit
             : _page == _Page.flags
@@ -386,6 +437,24 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
       itemBuilder: (_, i) => children[i],
     );
   }
+
+  Widget _protection(ObservationSnapshot s) => Align(
+    alignment: Alignment.topCenter,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 840),
+      child: ProtectionPanel(
+        controller: _controller,
+        snapshot: s,
+        selection: _selection,
+        ipOnly: _ipOnly,
+        onModeChanged: (mode) => setState(() => _selection = mode),
+        onIPChanged: (value) => setState(() => _ipOnly = value),
+        openSettings: () => _openAdvancedSettings(s),
+        openRules: () => setState(() => _page = _Page.flags),
+        openOverview: () => setState(() => _page = _Page.overview),
+      ),
+    ),
+  );
 
   Widget _title(String title, String subtitle) => Padding(
     padding: const EdgeInsets.only(bottom: 16),
@@ -418,10 +487,15 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
     ),
   );
 
-  List<Widget> _overview(ObservationSnapshot s, SessionInsights insights) {
-    final records = s.connections;
+  List<Widget> _overview(
+    ObservationSnapshot s,
+    List<ObservedConnection> records,
+    SessionInsights insights,
+  ) {
     final groups = ranked(insights.services, (k) => k.name);
-    final measured = s.hasSample || records.isNotEmpty;
+    final measured = _controller.viewingArchive
+        ? !_controller.loadingArchive
+        : s.hasSample || records.isNotEmpty;
     final last = s.lastSampleAt;
     return [
       _title(
@@ -430,46 +504,6 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
             ? 'Local network activity on this Mac'
             : 'Last sample at ${clockLabel(last, seconds: true)} · Local time',
       ),
-      Wrap(
-        spacing: 10,
-        runSpacing: 4,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          Icon(
-            s.dnsDeadline == null
-                ? Icons.visibility_outlined
-                : Icons.shield_outlined,
-            color: muted,
-            size: 19,
-          ),
-          Text(
-            s.dnsDeadline == null
-                ? 'Blocking off · Observation only'
-                : s.dnsReady
-                ? 'DNS blocking test active'
-                : 'Waiting for DNS provider',
-            style: const TextStyle(fontWeight: FontWeight.w600),
-          ),
-          if (s.dnsAvailable && s.dnsDeadline == null)
-            OutlinedButton(
-              onPressed: _controller.busy || s.dnsBusy
-                  ? null
-                  : _confirmDNSTrial,
-              child: const Text('Test DNS blocking'),
-            ),
-          if (s.dnsDeadline != null)
-            TextButton(
-              onPressed: _controller.stopDNSTrial,
-              child: const Text('Turn off DNS test'),
-            ),
-        ],
-      ),
-      if (s.dnsAvailable &&
-          !['', 'DNS test is off.', 'DNS is off.'].contains(s.dnsStatus))
-        Text(s.dnsStatus),
-      if (s.dnsDeadline case final end?)
-        Text('Test ends at ${clockLabel(end, seconds: true)}'),
-      const SizedBox(height: 12),
       LayoutBuilder(
         builder: (context, c) {
           final items = [
@@ -500,18 +534,19 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
         },
       ),
       const SizedBox(height: 14),
-      ActivityTimeline(
-        snapshot: s,
-        onInterval: (interval) => _explore(
-          RecordFilter.all,
-          label: '${clockLabel(interval.start)}–${clockLabel(interval.end)}',
-          where: interval.includes,
+      if (!_controller.viewingArchive)
+        ActivityTimeline(
+          snapshot: s,
+          onInterval: (interval) => _explore(
+            RecordFilter.all,
+            label: '${clockLabel(interval.start)}–${clockLabel(interval.end)}',
+            where: interval.includes,
+          ),
         ),
-      ),
       const SizedBox(height: 14),
       LayoutBuilder(
         builder: (context, c) {
-          final coverage = _categoriesPanel(s);
+          final coverage = _categoriesPanel(s, records);
           final services = InsightPanel(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -595,14 +630,18 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
         ),
       ),
       _heading('Recently flagged'),
-      if (s.flagged.isEmpty)
+      if (!records.any((r) => r.isFlagged))
         const Text('Flag matches appear here as activity is observed.'),
-      for (final row in s.flagged.take(4)) _connectionTile(row),
+      for (final row in records.where((r) => r.isFlagged).take(4))
+        _connectionTile(row),
     ];
   }
 
-  Widget _categoriesPanel(ObservationSnapshot s) {
-    final measured = s.hasSample || s.connections.isNotEmpty;
+  Widget _categoriesPanel(
+    ObservationSnapshot s,
+    List<ObservedConnection> records,
+  ) {
+    final measured = s.hasSample || records.isNotEmpty;
     return InsightPanel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -621,7 +660,7 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
                 final hasRules = s.rules.any(
                   (rule) => rule.category == category,
                 );
-                final count = s.connections
+                final count = records
                     .where((r) => r.flags.any((f) => f.category == category))
                     .length;
                 final label = category == 'User-defined'
@@ -669,9 +708,7 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
                           ),
                           const SizedBox(height: 4),
                           LinearProgressIndicator(
-                            value: s.connections.isEmpty
-                                ? 0
-                                : count / s.connections.length,
+                            value: records.isEmpty ? 0 : count / records.length,
                             minHeight: 4,
                             borderRadius: BorderRadius.circular(4),
                             color: forest,
@@ -787,8 +824,12 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
 
   void _openApplications() => setState(() => _page = _Page.apps);
 
-  List<Widget> _applications(ObservationSnapshot s) {
-    final apps = ranked(s.applications, (k) => k);
+  List<Widget> _applications(List<ObservedConnection> records) {
+    final groups = <String, List<ObservedConnection>>{};
+    for (final record in records) {
+      groups.putIfAbsent(record.applicationKey, () => []).add(record);
+    }
+    final apps = ranked(groups, (k) => k);
     return [
       _title(
         'Applications',
@@ -796,7 +837,9 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
       ),
       if (apps.isEmpty)
         const InsightPanel(
-          child: Text('Start observation to see app activity.'),
+          child: Text(
+            'Choose an observation mode in Protection to see app activity.',
+          ),
         ),
       for (final app in apps)
         RankedRecordTile(
@@ -815,9 +858,9 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
     ];
   }
 
-  List<Widget> _activity(ObservationSnapshot s) {
+  List<Widget> _activity(List<ObservedConnection> records) {
     final query = _search.text.trim().toLowerCase();
-    final rows = s.connections
+    final rows = records
         .where(
           (r) =>
               _filter.includes(r) &&
@@ -947,15 +990,15 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
           ),
           TextButton(
             onPressed: _controller.busy ? null : _confirmClear,
-            child: const Text('Clear session history'),
+            child: const Text('Clear activity history'),
           ),
         ],
       ),
       if (visible.isEmpty)
         InsightPanel(
           child: Text(
-            s.connections.isEmpty
-                ? 'No retained records. Start observation or run a DNS test on Overview.'
+            records.isEmpty
+                ? 'No retained records. Choose an observation mode in Protection to collect activity.'
                 : 'No records match these filters. Try All records or clear your search.',
           ),
         ),
@@ -973,7 +1016,7 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
   List<Widget> _sources(ObservationSnapshot s) => [
     _title(
       'Flags & sources',
-      'Choose which destinations to highlight. Personal flags apply to existing and future records on this Mac.',
+      'Choose which destinations to highlight. Personal flags apply to recent and future activity. Saved records keep their historical labels.',
     ),
     InsightPanel(
       child: Column(
@@ -1015,7 +1058,7 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
           ),
           const SizedBox(height: 10),
           const Text(
-            'A domain flag includes subdomains. Personal flags highlight matches for review. Blocking is controlled by the DNS test.',
+            'A domain flag includes subdomains. Personal flags highlight matches for review. Only the built-in blocking list can stop traffic.',
           ),
           const SizedBox(height: 10),
           Align(
@@ -1038,28 +1081,6 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
       'Catalog ${s.catalogVersion} · ${s.rules.where((f) => !f.isUserRule).length} rules. Expand a rule to inspect its evidence.',
     ),
     for (final f in s.rules.where((f) => !f.isUserRule)) _ruleTile(f),
-    _heading('Connection observer'),
-    Text(s.installationStatus),
-    const Text(
-      'Approve the observer to collect hostnames supplied by macOS or visible in a TLS handshake.',
-    ),
-    Wrap(
-      spacing: 8,
-      children: [
-        OutlinedButton(
-          onPressed: _controller.busy || !s.extensionBundled
-              ? null
-              : _controller.activate,
-          child: const Text('Request macOS observer approval'),
-        ),
-        TextButton(
-          onPressed: _controller.busy || !s.extensionBundled
-              ? null
-              : _controller.disableObserver,
-          child: const Text('Disable our observer configuration'),
-        ),
-      ],
-    ),
   ];
 
   Future<void> _saveFlag() async {
@@ -1141,7 +1162,7 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
           overflow: TextOverflow.ellipsis,
         ),
         subtitle: Text(
-          '${row.processLabel} · ${clockLabel(row.lastSeen, seconds: true)}\n${row.state}${names.isEmpty ? '' : ' · $names'}',
+          '${row.processLabel} · ${_controller.viewingArchive ? '${MaterialLocalizations.of(context).formatShortDate(row.lastSeen)} ' : ''}${clockLabel(row.lastSeen, seconds: true)}\n${row.state}${names.isEmpty ? '' : ' · $names'}',
         ),
         isThreeLine: true,
         trailing: const Icon(Icons.chevron_right),
@@ -1161,39 +1182,22 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
     });
   }
 
-  Future<void> _confirmDNSTrial() async {
-    final start = await showDialog<bool>(
+  Future<void> _openAdvancedSettings(ObservationSnapshot snapshot) async {
+    final limits = await showDialog<ActivityRetentionLimits>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Test DNS blocking for two minutes?'),
-        content: const SingleChildScrollView(
-          child: Text(
-            'This changes DNS handling across this Mac. Ordinary DNS goes to its original resolver. The app checks example.com before and during the test. Five built-in analytics hosts and blocked.privacy-firewall.test receive a local refusal. If enabled, the connection observer also blocks these hosts on ports 80 and 443 when the hostname is visible. Your personal flags stay informational.\n\n'
-            'macOS can switch off another active DNS proxy. If you rely on one, cancel this test. If lookups stop working, choose Turn off DNS test or disable Privacy Firewall DNS in System Settings → Network → VPN & Filters.',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Start two-minute test'),
-          ),
-        ],
-      ),
+      builder: (context) => AdvancedSettingsDialog(snapshot: snapshot),
     );
-    if (start == true) await _controller.startDNSTrial();
+    if (!mounted || limits == null) return;
+    await _controller.updateActivityLimits(limits);
   }
 
   Future<void> _confirmClear() async {
     final clear = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Clear this session’s activity?'),
+        title: const Text('Clear all recent and saved activity?'),
         content: const Text(
-          'Memory-only records will be removed. If observation continues, currently open connections can appear again in the next IP snapshot. Your flag rules are kept.',
+          'Recent records and saved flagged activity will be removed from this Mac. If observation continues, currently open connections can appear again in the next IP snapshot. Your flag rules are kept.',
         ),
         actions: [
           TextButton(

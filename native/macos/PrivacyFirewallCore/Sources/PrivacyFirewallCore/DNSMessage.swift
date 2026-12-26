@@ -75,7 +75,7 @@ public struct DNSStreamFrames {
   }
 }
 
-public enum DNSBlockingTest {
+public enum DNSBlockingPolicy {
   public static let canary = "blocked.privacy-firewall.test"
   public static let domains: Set<String> = [
     canary, "www.google-analytics.com", "region1.google-analytics.com",

@@ -54,7 +54,7 @@ final class DNSProxyProvider: NEDNSProxyProvider {
           guard let question = DNSQuestion(bytes) else { return nil }
           let refuse =
             ObservationService.shared.blockingPermitted
-            && DNSBlockingTest.domains.contains(question.hostname)
+            && DNSBlockingPolicy.domains.contains(question.hostname)
           if let identity, buffer.hasSubscriber(uid: identity.uid),
             case .hostPort(let host, let port) = endpoint
           {

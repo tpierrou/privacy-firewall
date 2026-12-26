@@ -13,8 +13,8 @@ Map<String, Object?> observationFixture({
   'catalogVersion': 'test-only',
   'evictedRecords': 0,
   'observerEvictions': 0,
-  'retentionSeconds': 1800.0,
-  'capacity': 1500,
+  'retentionSeconds': 21600.0,
+  'capacity': 30000,
   'installationStatus': 'Test fixture: no observer',
   'extensionBundled': false,
 };

@@ -47,12 +47,23 @@ private struct SystemDNSPreferences: DNSPreferences {
   }
 }
 
-/// Owns the system DNS configuration for observation and optional timed blocking.
+/// Owns the system DNS configuration for observation and optional blocking.
 @MainActor
-public final class DNSProxyTrial {
+public final class DNSProxySession {
   public private(set) var status = "DNS is off."
   public private(set) var busy = false
-  public private(set) var deadline: Date?
+  public enum Mode {
+    case observeOnly, blockOnly, blockAndObserve
+
+    var status: String {
+      self == .observeOnly ? "Observing DNS queries locally." : "DNS blocking is on."
+    }
+  }
+
+  private enum SessionError: Error { case alreadyRunning }
+  public private(set) var activeMode: Mode?
+  public var blockingEnabled: Bool { activeMode == .blockOnly || activeMode == .blockAndObserve }
+
   public private(set) var needsCleanup = false {
     didSet { cleanupDefaults?.set(needsCleanup, forKey: Self.cleanupKey) }
   }
@@ -64,10 +75,7 @@ public final class DNSProxyTrial {
   private var lastFailureCount = 0
   private var unhealthyChecks = 0
   private let monitor: ConnectionMonitor
-  private var previousMode: String?
-  private var observing = false
   private var healthCheck: Task<Void, Never>?
-  private var trialTimer: Task<Void, Never>?
   private var generation = UUID()
   private var waitingForApproval = false
 
@@ -92,18 +100,15 @@ public final class DNSProxyTrial {
   }
 
   public func recover() async {
-    guard !busy, !observing, deadline == nil else { return }
+    guard !busy, activeMode == nil else { return }
     busy = true
     defer { busy = false }
     await disableIfOurs()
   }
 
-  public func start(using installation: ObserverInstallation, observationOnly: Bool = false) throws
-  {
-    guard !busy, deadline == nil else { return }
-    if observing {
-      if !observationOnly { beginBlockingTest() }
-      return
+  public func start(using installation: ObserverInstallation, mode: Mode) throws {
+    guard !busy, activeMode == nil, !needsCleanup, monitor.activeMode == nil else {
+      throw SessionError.alreadyRunning
     }
     busy = true
     waitingForApproval = true
@@ -120,7 +125,7 @@ public final class DNSProxyTrial {
             self.status = installation.status
             return
           }
-          await self.enable(observationOnly: observationOnly)
+          await self.enable(mode: mode)
         }
       }
     } catch {
@@ -131,7 +136,7 @@ public final class DNSProxyTrial {
     }
   }
 
-  func enable(observationOnly: Bool) async {
+  func enable(mode: Mode) async {
     let token = generation
     busy = true
     defer { busy = false }
@@ -146,14 +151,9 @@ public final class DNSProxyTrial {
       needsCleanup = true
       try await preferences.enable()
       guard generation == token else { return }
-      previousMode = monitor.activeMode
-      try monitor.start(mode: "networkExtension")
-      observing = observationOnly
-      if observationOnly {
-        status = "Observing DNS queries locally."
-      } else {
-        beginBlockingTest()
-      }
+      try monitor.start(mode: "networkExtension", session: mode)
+      activeMode = mode
+      status = mode.status
       lastFailureCount = 0
       unhealthyChecks = 0
       healthCheck = Task { [weak self] in
@@ -182,8 +182,8 @@ public final class DNSProxyTrial {
     let forwardingErrors = provider.failures > lastFailureCount
     lastFailureCount = provider.failures
     if resolves && provider.ready && !forwardingErrors {
-      if unhealthyChecks > 0 {
-        status = deadline == nil ? "Observing DNS queries locally." : "DNS blocking test active."
+      if unhealthyChecks > 0, let activeMode {
+        status = activeMode.status
       }
       unhealthyChecks = 0
       return
@@ -197,39 +197,7 @@ public final class DNSProxyTrial {
     }
   }
 
-  private func beginBlockingTest() {
-    let end = Date().addingTimeInterval(120)
-    deadline = end
-    monitor.setDNSTrial(until: end)
-    status = "DNS blocking test enabled for two minutes."
-    trialTimer = Task { [weak self] in
-      try? await Task.sleep(nanoseconds: 120_000_000_000)
-      guard !Task.isCancelled else { return }
-      self?.trialTimer = nil
-      await self?.endBlockingTest()
-    }
-  }
-
-  public func endBlockingTest() async {
-    guard deadline != nil else { return }
-    if observing {
-      clearBlockingTest()
-      // Closing the trial XPC client revokes its lease while observation continues.
-      try? monitor.start(mode: "networkExtension")
-      status = "Observing DNS queries locally."
-    } else {
-      await stop()
-    }
-  }
-
-  private func clearBlockingTest() {
-    trialTimer?.cancel()
-    trialTimer = nil
-    deadline = nil
-    monitor.setDNSTrial(until: nil)
-  }
-
-  public func stop(restoreObservation: Bool = true) async {
+  public func stop() async {
     generation = UUID()
     if waitingForApproval {
       waitingForApproval = false
@@ -240,17 +208,8 @@ public final class DNSProxyTrial {
     defer { busy = false }
     healthCheck?.cancel()
     healthCheck = nil
-    let hadSession = observing || deadline != nil
-    clearBlockingTest()
-    observing = false
-    if hadSession {
-      if restoreObservation, let previousMode {
-        try? monitor.start(mode: previousMode)
-      } else {
-        monitor.stop()
-      }
-    }
-    previousMode = nil
+    if activeMode != nil { monitor.stop() }
+    activeMode = nil
     await disableIfOurs()
   }
 

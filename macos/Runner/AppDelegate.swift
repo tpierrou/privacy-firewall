@@ -9,7 +9,7 @@ class AppDelegate: FlutterAppDelegate {
       return .terminateNow
     }
     Task { @MainActor in
-      while !(await window.finishDNSTrial()) {
+      while !(await window.finishDNSSession()) {
         let alert = NSAlert()
         alert.messageText = "Privacy Firewall could not confirm DNS was turned off."
         alert.informativeText =
@@ -39,6 +39,13 @@ class AppDelegate: FlutterAppDelegate {
     super.applicationWillTerminate(notification)
   }
   override func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+    return (mainFlutterWindow as? MainFlutterWindow)?.dnsBlockingEnabled != true
+  }
+
+  override func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool)
+    -> Bool
+  {
+    if !flag { mainFlutterWindow?.makeKeyAndOrderFront(nil) }
     return true
   }
 

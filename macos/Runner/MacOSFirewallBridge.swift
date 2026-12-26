@@ -9,13 +9,17 @@ final class MacOSFirewallBridge {
   private let monitor: ConnectionMonitor?
   private let installation = ObserverInstallation()
 
-  private let dnsTrial: DNSProxyTrial?
+  private let dnsSession: DNSProxySession?
 
   init(messenger: FlutterBinaryMessenger) {
-    monitor = try? ConnectionMonitor()
-    dnsTrial = monitor.map { DNSProxyTrial(monitor: $0) }
+    let archiveURL = FileManager.default.urls(
+      for: .applicationSupportDirectory, in: .userDomainMask
+    )
+    .first?.appendingPathComponent("PrivacyFirewall/FlaggedActivity.sqlite")
+    monitor = try? ConnectionMonitor(archiveURL: archiveURL)
+    dnsSession = monitor.map { DNSProxySession(monitor: $0) }
     channel = FlutterMethodChannel(name: "com.privacyfirewall/desktop", binaryMessenger: messenger)
-    if dnsAvailable { Task { await dnsTrial?.recover() } }
+    if dnsAvailable { Task { await dnsSession?.recover() } }
     channel.setMethodCallHandler { [weak self] call, result in
       self?.handle(call, result: result)
     }
@@ -26,37 +30,63 @@ final class MacOSFirewallBridge {
       switch call.method {
       case "getObservationSnapshot":
         guard let monitor else { throw BridgeError.monitorUnavailable }
-        var snapshot = try monitor.snapshot()
-        snapshot["installationStatus"] = installation.status
-        snapshot["extensionBundled"] = hasBundledSystemExtension
-        snapshot["dnsAvailable"] = dnsAvailable
-        snapshot["dnsNeedsCleanup"] = dnsTrial?.needsCleanup ?? false
-        snapshot["dnsBusy"] = dnsTrial?.busy ?? false
-        snapshot["dnsStatus"] = dnsTrial?.status ?? ""
-        snapshot["dnsDeadline"] = dnsTrial?.deadline?.timeIntervalSince1970 as Any? ?? NSNull()
-        result(snapshot)
+        readObservationSnapshot(monitor, result: result)
+      case "setActivityRecordLimits":
+        guard let monitor, let arguments = call.arguments as? [String: Int],
+          let recent = arguments["recent"], let saved = arguments["saved"],
+          let recentMinutes = arguments["recentMinutes"], let savedDays = arguments["savedDays"],
+          let savedMiB = arguments["savedMiB"]
+        else { throw BridgeError.invalidInput }
+        DispatchQueue.global(qos: .userInitiated).async {
+          let savedLimits =
+            (try? monitor.setActivityRecordLimits(
+              recent: recent, saved: saved,
+              recentMinutes: recentMinutes, savedDays: savedDays, savedMiB: savedMiB)) != nil
+          DispatchQueue.main.async {
+            result(
+              savedLimits
+                ? nil
+                : FlutterError(
+                  code: "limits_failed",
+                  message:
+                    "Could not apply the activity limits. Check access to saved history and try again.",
+                  details: nil))
+          }
+        }
+      case "getArchivedActivity":
+        guard let monitor else { throw BridgeError.monitorUnavailable }
+        monitor.archivedActivity { data in
+          if let data {
+            result(String(decoding: data, as: UTF8.self))
+          } else {
+            result(
+              FlutterError(
+                code: "archive_unavailable", message: "Could not read saved activity.", details: nil
+              ))
+          }
+        }
       case "startObservation":
         guard let monitor, let arguments = call.arguments as? [String: Any],
           let mode = arguments["mode"] as? String
         else { throw BridgeError.invalidInput }
-        if mode == "networkExtension", dnsAvailable, let dnsTrial {
-          try dnsTrial.start(using: installation, observationOnly: true)
+        guard !needsDNSCleanup, monitor.activeMode == nil else { throw BridgeError.invalidInput }
+        if mode == "networkExtension", dnsAvailable, let dnsSession {
+          try dnsSession.start(using: installation, mode: .observeOnly)
         } else {
           try monitor.start(mode: mode)
         }
         result(nil)
-      case "startDNSTrial":
-        guard dnsAvailable, let dnsTrial else { throw BridgeError.monitorUnavailable }
-        try dnsTrial.start(using: installation)
+      case "enableDNSBlocking":
+        guard dnsAvailable, let dnsSession else { throw BridgeError.monitorUnavailable }
+        guard let arguments = call.arguments as? [String: Bool],
+          let recordActivity = arguments["recordActivity"]
+        else { throw BridgeError.invalidInput }
+        try dnsSession.start(
+          using: installation, mode: recordActivity ? .blockAndObserve : .blockOnly)
         result(nil)
-      case "stopDNSTrial":
-        Task {
-          await dnsTrial?.endBlockingTest()
-          result(nil)
-        }
       case "stopObservation":
         Task {
-          if needsDNSCleanup { await dnsTrial?.stop(restoreObservation: false) }
+          if needsDNSCleanup { await dnsSession?.stop() }
           monitor?.stop()
           result(nil)
         }
@@ -69,7 +99,8 @@ final class MacOSFirewallBridge {
             result(
               FlutterError(
                 code: "clear_failed",
-                message: "The extension could not confirm clearing its history.", details: nil))
+                message: "Could not confirm all local activity was cleared. Try again.",
+                details: nil))
           }
         }
       case "addFlag":
@@ -90,7 +121,7 @@ final class MacOSFirewallBridge {
         result(nil)
       case "disableDomainObserver":
         Task {
-          if needsDNSCleanup { await dnsTrial?.stop(restoreObservation: false) }
+          if needsDNSCleanup { await dnsSession?.stop() }
           monitor?.stop()
           installation.disable()
           result(nil)
@@ -139,8 +170,36 @@ final class MacOSFirewallBridge {
     }
   }
 
-  var needsDNSCleanup: Bool { dnsTrial?.needsCleanup == true || dnsTrial?.busy == true }
-  func finishDNSTrial() async { await dnsTrial?.stop(restoreObservation: false) }
+  private func readObservationSnapshot(
+    _ monitor: ConnectionMonitor, result: @escaping FlutterResult
+  ) {
+    // Sorting and serializing a full recent history can take time on a busy Mac.
+    DispatchQueue.global(qos: .userInitiated).async {
+      let snapshot = try? monitor.snapshot()
+      DispatchQueue.main.async {
+        guard var snapshot else {
+          result(
+            FlutterError(
+              code: "snapshot_unavailable",
+              message: "Could not read the current activity.", details: nil))
+          return
+        }
+        snapshot["installationStatus"] = self.installation.status
+        snapshot["extensionBundled"] = self.hasBundledSystemExtension
+        snapshot["dnsAvailable"] = self.dnsAvailable
+        snapshot["dnsNeedsCleanup"] = self.dnsSession?.needsCleanup ?? false
+        snapshot["dnsBusy"] = self.dnsSession?.busy ?? false
+        snapshot["dnsStatus"] = self.dnsSession?.status ?? ""
+        snapshot["blockOnly"] = self.dnsSession?.activeMode == .blockOnly
+        snapshot["dnsBlockingEnabled"] = self.dnsSession?.blockingEnabled ?? false
+        result(snapshot)
+      }
+    }
+  }
+
+  var dnsBlockingEnabled: Bool { dnsSession?.blockingEnabled == true }
+  var needsDNSCleanup: Bool { dnsSession?.needsCleanup == true || dnsSession?.busy == true }
+  func finishDNSSession() async { await dnsSession?.stop() }
 
   private var dnsAvailable: Bool {
     if #available(macOS 15, *) { return hasBundledSystemExtension }

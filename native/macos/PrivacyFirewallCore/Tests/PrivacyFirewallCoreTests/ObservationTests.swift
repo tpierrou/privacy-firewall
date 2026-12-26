@@ -114,7 +114,28 @@ final class ObservationTests: XCTestCase {
     XCTAssertEqual(history.values.first?.flags, rules)
     history.ingest([record("analytics.example")], rules: [], now: 102)
     XCTAssertEqual(history.values.first?.flags, [])
-    XCTAssertFalse(DNSBlockingTest.domains.contains("analytics.example"))
+    XCTAssertFalse(DNSBlockingPolicy.domains.contains("analytics.example"))
+  }
+
+  func testRecentHistoryKeepsTheNewestThirtyThousandRecords() {
+    var history = ObservationHistory()
+    let rows = (0...30_000).map { row(String(format: "%05d", $0), timestamp: 100) }
+    history.ingest(rows, rules: [], now: 100)
+    XCTAssertEqual(history.values.count, 30_000)
+    XCTAssertEqual(history.values.first?.id, "00001")
+    XCTAssertEqual(history.evictedRecords, 1)
+    history.prune(now: 21_700)
+    XCTAssertEqual(history.values.count, 30_000)
+    history.prune(now: 21_701)
+    XCTAssertTrue(history.values.isEmpty)
+  }
+
+  func testShorteningRecentRetentionImmediatelyRemovesOldRecords() {
+    var history = ObservationHistory()
+    history.ingest([row("old", timestamp: 0), row("new", timestamp: 4000)], rules: [], now: 4000)
+    history.applyLimits(capacity: 30_000, retention: 30 * 60, now: 4000)
+    XCTAssertEqual(history.values.map(\.id), ["new"])
+    XCTAssertEqual(history.retention, 1800)
   }
 
   func testHistoryCapacityAndRetentionAreBounded() {

@@ -102,7 +102,23 @@ class ObservedConnection {
   String get applicationKey => appIdentifier ?? appName;
 }
 
+typedef ActivityRetentionLimits = ({
+  int recent,
+  int recentMinutes,
+  int saved,
+  int savedDays,
+  int savedMiB,
+});
+
 class ObservationSnapshot {
+  static const defaultRecentMinutes = 360;
+  static const defaultArchiveDays = 30;
+  static const defaultArchiveMiB = 32;
+  static const defaultRecentCapacity = 30000;
+  static const maximumRecentCapacity = 60000;
+  static const defaultArchiveCapacity = 10000;
+  static const maximumArchiveCapacity = 30000;
+
   const ObservationSnapshot({
     required this.running,
     required this.mode,
@@ -115,12 +131,17 @@ class ObservationSnapshot {
     required this.capacity,
     required this.installationStatus,
     required this.extensionBundled,
+    this.archiveDays = defaultArchiveDays,
+    this.archiveMiB = defaultArchiveMiB,
+    this.archiveCapacity = defaultArchiveCapacity,
+    this.archiveAvailable = false,
     this.dnsAvailable = false,
     this.dnsBusy = false,
     this.dnsNeedsCleanup = false,
     this.dnsReady = false,
     this.dnsStatus = '',
-    this.dnsDeadline,
+    this.dnsBlockingEnabled = false,
+    this.blockOnly = false,
     this.lastError,
     this.lastSampleAt,
   });
@@ -134,7 +155,26 @@ class ObservationSnapshot {
     }
     final records = _maps(map['connections']);
     final rules = _maps(map['rules']);
-    if (records.length > 1500 || rules.length > 1005) {
+    final capacity = _int(map, 'capacity');
+    final archiveCapacity = map.containsKey('archiveCapacity')
+        ? _int(map, 'archiveCapacity')
+        : defaultArchiveCapacity;
+    final archiveDays = map.containsKey('archiveDays')
+        ? _int(map, 'archiveDays')
+        : defaultArchiveDays;
+    final archiveMiB = map.containsKey('archiveMiB')
+        ? _int(map, 'archiveMiB')
+        : defaultArchiveMiB;
+    if (archiveDays < 1 ||
+        archiveDays > 90 ||
+        archiveMiB < 8 ||
+        archiveMiB > 128 ||
+        capacity < 1 ||
+        capacity > maximumRecentCapacity ||
+        archiveCapacity < 1 ||
+        archiveCapacity > maximumArchiveCapacity ||
+        records.length > capacity ||
+        rules.length > 1005) {
       throw const FormatException(
         'Observation snapshot exceeds supported limits.',
       );
@@ -142,6 +182,7 @@ class ObservationSnapshot {
     final counters = ['evictedRecords', 'observerEvictions', 'capacity'];
     if (counters.any((key) => _int(map, key) < 0) ||
         map['retentionSeconds'] is! num ||
+        !(map['retentionSeconds'] as num).isFinite ||
         (map['retentionSeconds'] as num) <= 0) {
       throw const FormatException('Invalid observation counters.');
     }
@@ -155,18 +196,21 @@ class ObservationSnapshot {
       catalogVersion: _string(map, 'catalogVersion'),
       evictedRecords: _int(map, 'evictedRecords'),
       observerEvictions: _int(map, 'observerEvictions'),
-      capacity: _int(map, 'capacity'),
+      capacity: capacity,
       retentionSeconds: (map['retentionSeconds'] as num).toDouble(),
       installationStatus: _string(map, 'installationStatus'),
       extensionBundled: map['extensionBundled'] as bool,
+      archiveCapacity: archiveCapacity,
+      archiveDays: archiveDays,
+      archiveMiB: archiveMiB,
+      archiveAvailable: map['archiveAvailable'] == true,
       dnsAvailable: map['dnsAvailable'] == true,
       dnsBusy: map['dnsBusy'] == true,
       dnsNeedsCleanup: map['dnsNeedsCleanup'] == true,
       dnsReady: map['dnsReady'] == true,
       dnsStatus: _optionalString(map, 'dnsStatus') ?? '',
-      dnsDeadline: map['dnsDeadline'] == null
-          ? null
-          : _date(map['dnsDeadline']),
+      dnsBlockingEnabled: map['dnsBlockingEnabled'] == true,
+      blockOnly: map['blockOnly'] == true,
       lastError: _optionalString(map, 'lastError'),
       lastSampleAt: map['lastSampleAt'] == null
           ? null
@@ -174,13 +218,18 @@ class ObservationSnapshot {
     );
   }
 
+  final int archiveCapacity, archiveDays, archiveMiB;
+  final bool archiveAvailable;
   final bool running,
       extensionBundled,
       dnsAvailable,
       dnsBusy,
       dnsReady,
       dnsNeedsCleanup;
-  final DateTime? dnsDeadline;
+  final bool dnsBlockingEnabled, blockOnly;
+  bool get canStop =>
+      running || dnsBusy || dnsNeedsCleanup || dnsBlockingEnabled;
+  bool get needsDNSRetry => dnsNeedsCleanup && !running && !dnsBusy;
   final String dnsStatus;
   final String mode, catalogVersion, installationStatus;
   final String? lastError;
@@ -189,6 +238,14 @@ class ObservationSnapshot {
   final List<EndpointFlag> rules;
   final int evictedRecords, observerEvictions, capacity;
   final double retentionSeconds;
+
+  ActivityRetentionLimits get activityLimits => (
+    recent: capacity,
+    recentMinutes: retentionSeconds ~/ 60,
+    saved: archiveCapacity,
+    savedDays: archiveDays,
+    savedMiB: archiveMiB,
+  );
 
   bool get hasSample => lastSampleAt != null;
   List<ObservedConnection> get flagged =>

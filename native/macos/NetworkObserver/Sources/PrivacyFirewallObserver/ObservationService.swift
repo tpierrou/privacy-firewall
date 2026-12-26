@@ -10,9 +10,8 @@ final class ObservationService: NSObject, NSXPCListenerDelegate {
   private var listener: NSXPCListener?
 
   private var dnsActive = false
-  // A host can start a test at any time during a long observation session.
-  // Renewing the heartbeat never extends the original two-minute window.
-  private var trialLeases: [UUID: (end: DispatchTime, expires: DispatchTime)] = [:]
+  // Loss of the host heartbeat stops enforcement automatically.
+  private var blockingLeases: [UUID: (uid: UInt32, expires: DispatchTime)] = [:]
 
   private var failures = 0
   var relayFailures: Int { lock.withLock { failures } }
@@ -22,32 +21,36 @@ final class ObservationService: NSObject, NSXPCListenerDelegate {
     lock.withLock {
       failures = 0
       dnsActive = true
-      trialLeases.removeAll()
+      blockingLeases.removeAll()
     }
   }
   func dnsStopped() {
     lock.withLock {
       dnsActive = false
-      trialLeases.removeAll()
+      blockingLeases.removeAll()
     }
   }
 
-  func renew(_ id: UUID, blocking: Bool) -> Bool {
+  func renew(_ id: UUID, uid: UInt32, blocking: Bool, now: DispatchTime = .now()) -> Bool {
     lock.withLock {
       if dnsActive && blocking {
-        let now = DispatchTime.now()
-        let end = trialLeases[id]?.end ?? now + 120
-        trialLeases[id] = (end, min(end, now + 8))
+        blockingLeases[id] = (uid, now + 8)
       } else {
-        trialLeases.removeValue(forKey: id)
+        blockingLeases.removeValue(forKey: id)
       }
       return dnsActive
     }
   }
 
-  var blockingPermitted: Bool {
+  var blockingPermitted: Bool { permitsBlocking(at: .now()) }
+
+  // DNS is system-wide. Optional socket filtering stays scoped to the signed-in user.
+  func permitsBlocking(for uid: UInt32? = nil, at now: DispatchTime = .now()) -> Bool {
     lock.withLock {
-      dnsActive && trialLeases.values.contains { $0.expires > .now() }
+      dnsActive
+        && blockingLeases.values.contains {
+          $0.expires > now && (uid == nil || uid == $0.uid)
+        }
     }
   }
 
@@ -120,11 +123,24 @@ final class ClientEndpoint: NSObject, ObservationXPC {
     }
   }
 
+  func renewBlockingLease(withReply reply: @escaping (Bool, Int) -> Void) {
+    let service = ObservationService.shared
+    let ready = lock.withLock {
+      guard !closed else { return false }
+      if registered {
+        buffer.unregister(uid: uid)
+        registered = false
+      }
+      return service.renew(id, uid: uid, blocking: true)
+    }
+    reply(ready, service.relayFailures)
+  }
+
   func readSnapshot(withReply reply: @escaping (Data?) -> Void) {
     snapshot(blocking: false, reply: reply)
   }
 
-  func readDNSTrialSnapshot(withReply reply: @escaping (Data?) -> Void) {
+  func readDNSBlockingSnapshot(withReply reply: @escaping (Data?) -> Void) {
     snapshot(blocking: true, reply: reply)
   }
 
@@ -139,7 +155,7 @@ final class ClientEndpoint: NSObject, ObservationXPC {
       buffer.register(uid: uid)
       registered = true
     }
-    let dnsReady = ObservationService.shared.renew(id, blocking: blocking)
+    let dnsReady = ObservationService.shared.renew(id, uid: uid, blocking: blocking)
     lock.unlock()
     var batch = buffer.snapshot(uid: uid)
     batch.dnsReady = dnsReady
@@ -152,7 +168,7 @@ final class ClientEndpoint: NSObject, ObservationXPC {
     defer { lock.unlock() }
     guard !closed else { return }
     closed = true
-    _ = ObservationService.shared.renew(id, blocking: false)
+    _ = ObservationService.shared.renew(id, uid: uid, blocking: false)
     if registered {
       buffer.unregister(uid: uid)
       registered = false

@@ -1,6 +1,6 @@
 # macOS flagged-endpoint observation
 
-For the current signed DNS and hostname blocking test, see the [Mac testing guide](macos-dns-test.md). The following describes the earlier observation milestone.
+For the current signed DNS observation and blocking, see the [Mac testing guide](macos-dns-test.md). The following describes the earlier observation milestone.
 
 Implemented milestone: 4 November 2026. Observation only: **no traffic is blocked**.
 The existing iOS spike and native rule-preview laboratory are retained separately.
@@ -12,7 +12,7 @@ flutter pub get
 flutter run -d macos
 ```
 
-Choose **Live IP snapshots**, then **Start observation**. Collection is off at
+Open **Protection** and click **Start**. The development build uses **Live IP snapshots**. Collection is off at
 launch and starts only on this explicit action. The native host calls Apple's
 `/usr/bin/nettop -L 1 -n -x -J state,bytes_in,bytes_out` every three seconds, on a
 background queue. `-n` disables name resolution. No shell, sudo, external DNS,
@@ -82,7 +82,7 @@ This test does not install or validate the signed domain observer.
   process-name groups; observed/flagged totals and distinct observed destinations.
   Browser helpers may remain separate. Clicking a group filters activity.
 - **Flags & sources:** inspectable starter evidence, local domain/IP rules,
-  source links, rule removal, and signed-observer installation/configuration state.
+  source links and rule removal.
 
 Connection IDs are flow IDs or sampled PID/socket tuples, **not HTTP request
 counts**. Repeated samples update existing records. A reused socket tuple can
@@ -92,8 +92,7 @@ saved, tracking-success score, or sensor-data transmission is inferred.
 
 ## Retention and privacy
 
-- Up to 1,500 records / 30 minutes in host memory. No activity database or export
-  is created. Stop pauses collection; history remains until cleared/expired/quit.
+- By default, recent activity keeps up to 30,000 records for up to six hours in host memory. The current build also saves flagged or blocked records to a local, bounded SQLite archive. See the [retention limits](macos-dns-test.md#read-the-dashboard).
 - Your user-defined flag rules persist in app UserDefaults; they can be removed
   individually. Default evidence records live in source code, not a remote API.
 - The extension has an additional bounded 2,000-record/30-minute memory buffer
@@ -109,7 +108,7 @@ saved, tracking-success score, or sensor-data transmission is inferred.
 
 ## Signed hostname observer
 
-The optional socket filter records outbound connection metadata. It prefers the hostname supplied by macOS. For a TCP connection to port 443 with an unknown hostname, it requests up to 16,389 bytes of the initial outbound TLS handshake to read a visible server name. The parser skips encrypted ClientHello names and discards the handshake bytes. During an explicitly enabled blocking test, the filter may drop matching connections on ports 80 and 443. The separate DNS proxy observes ordinary DNS and can refuse exact trial domains. See the [DNS testing guide](macos-dns-test.md).
+The optional socket filter records outbound connection metadata. It prefers the hostname supplied by macOS. For a TCP connection to port 443 with an unknown hostname, it requests up to 16,389 bytes of the initial outbound TLS handshake to read a visible server name. The parser skips encrypted ClientHello names and discards the handshake bytes. During explicitly enabled DNS blocking, the filter may drop matching connections on ports 80 and 443. The separate DNS proxy observes ordinary DNS and can refuse exact blocked domains. See the [DNS testing guide](macos-dns-test.md).
 
 App identity is resolved from the kernel's
 **source-app audit token**, not the iOS-only `sourceAppIdentifier`, a reverse-DNS
@@ -168,9 +167,9 @@ The notarization service receives the submitted application binary, not dashboar
 connection history. Keep signing credentials in your keychain, outside this repo.
 
 After notarization succeeds, copy the resulting app into `/Applications` yourself, launch it, open
-**Flags & sources**, and request approval. Complete normal macOS prompts yourself;
+**Protection → Advanced options**, and request approval for the optional connection filter. Complete normal macOS prompts yourself;
 do not disable SIP/Gatekeeper or use undocumented development workarounds.
-Then choose **Signed domain observer** and start observation. A saved/enabled
+Then choose **Observe only**, leave **Live IP snapshots** off and click **Start**. A saved/enabled
 configuration alone does not establish health: the UI requires an authenticated
 snapshot. If it fails, stop/restart the client and inspect the setup before
 assuming there is no activity. Disable only our configuration when finished.

@@ -24,9 +24,9 @@ final class DNSCoverageTests: XCTestCase {
     expected[2] = 0x81
     expected[3] = 0x15
     XCTAssertEqual(question.refusal(), expected)
-    XCTAssertTrue(DNSBlockingTest.domains.contains(question.hostname))
-    XCTAssertFalse(DNSBlockingTest.domains.contains("www.google-analytics.com.example"))
-    XCTAssertEqual(DNSBlockingTest.domains.count, 6)
+    XCTAssertTrue(DNSBlockingPolicy.domains.contains(question.hostname))
+    XCTAssertFalse(DNSBlockingPolicy.domains.contains("www.google-analytics.com.example"))
+    XCTAssertEqual(DNSBlockingPolicy.domains.count, 6)
     for count in 0..<wire.count { XCTAssertNil(DNSQuestion(Data(wire.prefix(count)))) }
     var multiple = wire
     multiple[5] = 2

@@ -1,7 +1,7 @@
 import Foundation
 
 public struct ObservedConnection: Codable, Equatable, Sendable {
-  public let id: String
+  public var id: String
   public let source: String
   public let appName: String
   public let appIdentifier: String?
@@ -16,6 +16,10 @@ public struct ObservedConnection: Codable, Equatable, Sendable {
   public var firstSeen: Double
   public var lastSeen: Double
   public var flags: [FlagRule]
+
+  var isFlaggedOrBlocked: Bool {
+    !flags.isEmpty || state == "Refused locally" || state == "Connection blocked locally"
+  }
 
   public init(
     id: String, source: String, appName: String, appIdentifier: String? = nil,
@@ -44,21 +48,27 @@ public struct ObservedConnection: Codable, Equatable, Sendable {
 /// Bounded, session-only history. IDs represent observed flows/socket tuples,
 /// never HTTP request counts. Repeated samples update a record, not a counter.
 public struct ObservationHistory {
-  public let capacity: Int
-  public let retention: TimeInterval
+  public static let defaultCapacity = 30_000
+  public static let maximumCapacity = 60_000
+  public private(set) var capacity: Int
+  public private(set) var retention: TimeInterval
   public private(set) var evictedRecords = 0
   private var records: [String: ObservedConnection] = [:]
 
   private var classifiedRules: [FlagRule] = []
 
-  public init(capacity: Int = 1500, retention: TimeInterval = 1800) {
+  public init(capacity: Int = Self.defaultCapacity, retention: TimeInterval = 6 * 60 * 60) {
     precondition(capacity > 0 && retention > 0)
     self.capacity = capacity
     self.retention = retention
   }
 
-  public mutating func ingest(_ connections: [ObservedConnection], rules: [FlagRule], now: Double) {
-    records = records.filter { now - $0.value.lastSeen <= retention }
+  @discardableResult
+  public mutating func ingest(_ connections: [ObservedConnection], rules: [FlagRule], now: Double)
+    -> [ObservedConnection]
+  {
+    var updated: [ObservedConnection] = []
+    prune(now: now)
     if classifiedRules != rules { reclassify(rules: rules) }
     for var connection in connections where now - connection.lastSeen <= retention {
       let previous = records[connection.id]
@@ -70,13 +80,26 @@ public struct ObservationHistory {
       } else {
         connection.flags = matchingRules(for: connection)
       }
+      if connection.isFlaggedOrBlocked && previous != connection { updated.append(connection) }
       records[connection.id] = connection
     }
-    if records.count > capacity {
-      let excess = records.count - capacity
-      for connection in values.prefix(excess) { records.removeValue(forKey: connection.id) }
-      evictedRecords += excess
-    }
+    enforceCapacity()
+    return updated
+  }
+
+  mutating func applyLimits(capacity: Int, retention: TimeInterval, now: Double) {
+    precondition(capacity > 0 && retention > 0)
+    self.capacity = capacity
+    self.retention = retention
+    prune(now: now)
+    enforceCapacity()
+  }
+
+  private mutating func enforceCapacity() {
+    let excess = records.count - capacity
+    guard excess > 0 else { return }
+    for connection in values.prefix(excess) { records.removeValue(forKey: connection.id) }
+    evictedRecords += excess
   }
 
   public mutating func reclassify(rules: [FlagRule]) {
@@ -96,7 +119,10 @@ public struct ObservationHistory {
   }
 
   public mutating func prune(now: Double) {
-    records = records.filter { now - $0.value.lastSeen <= retention }
+    let expired = records.compactMap { id, record in
+      now - record.lastSeen > retention ? id : nil
+    }
+    for id in expired { records.removeValue(forKey: id) }
   }
 
   public var values: [ObservedConnection] {
@@ -106,7 +132,8 @@ public struct ObservationHistory {
 
 @objc public protocol ObservationXPC {
   func clearHistory(withReply reply: @escaping (Bool) -> Void)
-  func readDNSTrialSnapshot(withReply reply: @escaping (Data?) -> Void)
+  func renewBlockingLease(withReply reply: @escaping (Bool, Int) -> Void)
+  func readDNSBlockingSnapshot(withReply reply: @escaping (Data?) -> Void)
   func readSnapshot(withReply reply: @escaping (Data?) -> Void)
 }
 

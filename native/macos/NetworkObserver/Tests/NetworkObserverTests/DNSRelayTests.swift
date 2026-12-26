@@ -6,17 +6,55 @@ import XCTest
 @testable import PrivacyFirewallObserver
 
 final class DNSRelayTests: XCTestCase {
+  func testBlockOnlyRenewsWithoutObservingActivity() {
+    let service = ObservationService.shared
+    service.dnsStarted()
+    defer { service.dnsStopped() }
+    let buffer = PerUserObservationBuffer()
+    let client = ClientEndpoint(uid: 501, buffer: buffer)
+    client.renewBlockingLease { ready, failures in
+      XCTAssertTrue(ready)
+      XCTAssertEqual(failures, 0)
+    }
+    XCTAssertTrue(service.blockingPermitted)
+    XCTAssertTrue(service.permitsBlocking(for: 501))
+    XCTAssertFalse(service.permitsBlocking(for: 502))
+    XCTAssertFalse(buffer.hasSubscriber(uid: 501))
+    client.readDNSBlockingSnapshot { XCTAssertNotNil($0) }
+    XCTAssertTrue(buffer.hasSubscriber(uid: 501))
+    client.renewBlockingLease { ready, _ in XCTAssertTrue(ready) }
+    XCTAssertFalse(buffer.hasSubscriber(uid: 501))
+    client.close()
+    XCTAssertFalse(service.blockingPermitted)
+    client.renewBlockingLease { ready, _ in XCTAssertFalse(ready) }
+  }
+
   func testObservingDNSDoesNotGrantABlockingLease() {
     let service = ObservationService()
     let client = UUID()
     service.dnsStarted()
-    XCTAssertTrue(service.renew(client, blocking: false))
+    XCTAssertTrue(service.renew(client, uid: 501, blocking: false))
     XCTAssertFalse(service.blockingPermitted)
-    XCTAssertTrue(service.renew(client, blocking: true))
+    XCTAssertTrue(service.renew(client, uid: 501, blocking: true))
     XCTAssertTrue(service.blockingPermitted)
-    XCTAssertTrue(service.renew(client, blocking: false))
+    XCTAssertTrue(service.renew(client, uid: 501, blocking: false))
     XCTAssertFalse(service.blockingPermitted)
     service.dnsStopped()
+  }
+
+  func testBlockingRenewsBeyondTwoMinutesAndStopsWithoutHeartbeat() {
+    let service = ObservationService()
+    let client = UUID()
+    let start = DispatchTime.now()
+    service.dnsStarted()
+    for seconds in stride(from: 0, through: 180, by: 3) {
+      let now = start + .seconds(seconds)
+      XCTAssertTrue(service.renew(client, uid: 501, blocking: true, now: now))
+      XCTAssertTrue(service.permitsBlocking(at: now))
+    }
+    XCTAssertFalse(service.permitsBlocking(at: start + .seconds(189)))
+    XCTAssertTrue(service.renew(client, uid: 501, blocking: false, now: start + .seconds(190)))
+    XCTAssertFalse(service.permitsBlocking(at: start + .seconds(190)))
   }
 
   func testClearRequestUsesTheUIDBoundToTheClient() {
@@ -51,7 +89,7 @@ final class DNSRelayTests: XCTestCase {
     params.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
     let listener = try NWListener(using: params)
     let allowed = query("allowed.example", id: 1)
-    let blocked = query(DNSBlockingTest.canary, id: 2)
+    let blocked = query(DNSBlockingPolicy.canary, id: 2)
     var answer = allowed
     answer[2] = 0x81
     answer[3] = 0x80
@@ -104,7 +142,8 @@ final class DNSRelayTests: XCTestCase {
     let relay = DNSRelay(
       flow: flow, queue: queue,
       refusal: { bytes, _ in
-        guard let question = DNSQuestion(bytes), DNSBlockingTest.domains.contains(question.hostname)
+        guard let question = DNSQuestion(bytes),
+          DNSBlockingPolicy.domains.contains(question.hostname)
         else { return nil }
         return question.refusal()
       }, onClose: {})

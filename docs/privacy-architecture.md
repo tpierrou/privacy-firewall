@@ -17,11 +17,12 @@ Privacy requirements are implementation constraints, not marketing decoration.
 
 ## macOS observation data flow
 
-Explicit Start → numeric-only local nettop sampling (or authenticated native
+In **Observe only** or **Block & observe**, explicit Start → numeric-only local nettop sampling (or authenticated native
 observer) → bounded host-memory records → local flag matching → Flutter views.
-There is no activity database or browsing-history upload. User flag rules alone
-persist locally. The IP sampler does not resolve names and cannot classify a
-domain that was not observed. The optional extension can refuse trial DNS queries or drop connections to trial hosts during explicit blocking tests. It exposes only the connected user's app-owned records through signature-pinned XPC.
+By default, recent traffic stays in memory for up to six hours or 30,000 records. Flagged and blocked records are stored in a user-local, bounded SQLite database for up to 30 days. Flag rules also persist locally. The IP sampler does not resolve names and cannot classify a
+domain that was not observed. The optional extension can refuse DNS queries or drop connections to its configured hosts while blocking is enabled. It exposes only the connected user's app-owned records through signature-pinned XPC.
+
+In **Block only**, the host renews its blocking lease over authenticated XPC and receives DNS readiness and a relay failure count. It does not subscribe to the per-user activity buffer. The extension still processes lookups to enforce the rules. The optional connection filter can check visible hostnames for the requesting user without collecting app metadata. Health checks do not advance the activity timestamp. Earlier dashboard records remain subject to normal retention.
 
 The direct sampler build is unsandboxed; the extension has separate privileged
 signing/provisioning requirements. These are explicit review items, not hidden

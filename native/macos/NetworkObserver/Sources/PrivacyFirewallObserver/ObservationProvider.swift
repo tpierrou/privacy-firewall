@@ -5,7 +5,7 @@ import NetworkExtension
 import PrivacyFirewallCore
 import Security
 
-/// Connection observation, with exact-host enforcement only during an authenticated DNS test.
+/// Connection observation, with exact-host enforcement only during an authenticated blocking session.
 @objc(ObservationProvider)
 final class ObservationProvider: NEFilterDataProvider {
   private let buffer = ObservationService.shared.buffer
@@ -59,9 +59,11 @@ final class ObservationProvider: NEFilterDataProvider {
     guard flow.direction == .outbound,
       let socket = flow as? NEFilterSocketFlow,
       let token = flow.sourceAppAuditToken,
-      let identity = FlowAuditIdentity(token: token), identity.uid > 0,
-      buffer.hasSubscriber(uid: identity.uid)
+      let identity = FlowAuditIdentity(token: token), identity.uid > 0
     else { return .allow }
+    let recording = buffer.hasSubscriber(uid: identity.uid)
+    let blocking = ObservationService.shared.permitsBlocking(for: identity.uid)
+    guard recording || blocking else { return .allow }
 
     let address: String
     let port: Int
@@ -79,8 +81,12 @@ final class ObservationProvider: NEFilterDataProvider {
     let hostname = socket.remoteHostname.flatMap { try? Hostname($0).value } ?? tlsName
     guard port > 0, !address.isEmpty || hostname != nil else { return .allow }
     let block =
-      (port == 80 || port == 443) && hostname.map(DNSBlockingTest.domains.contains) == true
-      && ObservationService.shared.blockingPermitted
+      (port == 80 || port == 443) && hostname.map(DNSBlockingPolicy.domains.contains) == true
+      && blocking
+    if !recording {
+      if block { return .drop }
+      return hostname == nil && socket.socketProtocol == IPPROTO_TCP && port == 443 ? .peek : .allow
+    }
     // Signing metadata can involve disk/service work: never do it on the flow
     // callback. Bound the queue and expose losses instead of delaying traffic.
     guard metadataSlots.wait(timeout: .now()) == .success else {

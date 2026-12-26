@@ -154,7 +154,7 @@ public final class ObserverClient {
 
   public init() {}
 
-  public func fetch(dnsTrial: Bool = false, completion: @escaping (ObserverBatch?) -> Void) {
+  public func fetch(mode: DNSProxySession.Mode, completion: @escaping (ObserverBatch?) -> Void) {
     guard let team = ObserverConfiguration.signingTeam() else {
       completion(nil)
       return
@@ -179,7 +179,17 @@ public final class ObserverClient {
       gate.finish(nil)
       return
     }
-    let read = dnsTrial ? remote.readDNSTrialSnapshot : remote.readSnapshot
+    // A block-only client never subscribes to activity or requests records.
+    if mode == .blockOnly {
+      remote.renewBlockingLease { ready, failures in
+        var health = ObserverBatch(connections: [], evictedRecords: 0)
+        health.dnsReady = ready
+        health.dnsRelayFailures = failures
+        gate.finish(health)
+      }
+      return
+    }
+    let read = mode == .blockAndObserve ? remote.readDNSBlockingSnapshot : remote.readSnapshot
     read { data in
       guard let data, data.count <= 2_000_000,
         let batch = try? JSONDecoder().decode(ObserverBatch.self, from: data),
