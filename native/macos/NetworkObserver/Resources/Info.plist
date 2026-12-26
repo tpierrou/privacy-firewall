@@ -6,10 +6,10 @@
   <key>CFBundleName</key><string>Privacy Firewall Observer</string>
   <key>CFBundlePackageType</key><string>SYSX</string>
   <key>CFBundleShortVersionString</key><string>0.1.0</string>
-  <key>CFBundleVersion</key><string>7</string>
+  <key>CFBundleVersion</key><string>9</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSSystemExtensionUsageDescription</key>
-  <string>Review connection hostnames locally and test blocking selected analytics domains using your existing DNS resolver.</string>
+  <string>See which apps contact each server, measure traffic locally and block selected destinations using your existing DNS resolver.</string>
   <key>NetworkExtension</key><dict>
     <key>NEMachServiceName</key><string>REPLACE_TEAM.com.privacyfirewall.privacyFirewall.macOS.Observer</string>
     <key>NEProviderClasses</key><dict>

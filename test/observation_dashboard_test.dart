@@ -315,6 +315,7 @@ void main() {
             )
             .first,
       );
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Test endpoint'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);

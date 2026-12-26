@@ -7,6 +7,9 @@ import 'advanced_settings_dialog.dart';
 import 'insight_panels.dart';
 import 'protection_panel.dart';
 import 'record_details.dart';
+import 'app_blocks.dart';
+import 'traffic_panel.dart';
+import '../../domain/activity/traffic.dart';
 
 class ActivityDashboardScreen extends StatefulWidget {
   const ActivityDashboardScreen({
@@ -40,6 +43,7 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
   final _name = TextEditingController();
   _Page _page = _Page.protection;
   bool _byService = true;
+  bool _byVolume = false;
   String? _category;
   String _flagCategory = 'User-defined';
   ProtectionMode _selection = ProtectionMode.observeOnly;
@@ -368,7 +372,7 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
       _Page.protection => [_protection(s)],
       _Page.overview => _overview(s, records, SessionInsights(records)),
       _Page.activity => _activity(records),
-      _Page.apps => _applications(records),
+      _Page.apps => _applications(s, records),
       _Page.services => _destinations(s, SessionInsights(records)),
       _Page.flags => _sources(s),
     };
@@ -654,15 +658,16 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
             'Share of retained records with a matching flag.',
             style: TextStyle(color: muted, fontSize: 13),
           ),
-          for (final category in categories)
+          for (final category in [...categories, 'Tracking', 'Other listed'])
             Builder(
               builder: (context) {
-                final hasRules = s.rules.any(
-                  (rule) => rule.category == category,
-                );
                 final count = records
                     .where((r) => r.flags.any((f) => f.category == category))
                     .length;
+                final hasRules =
+                    s.lists.covers(category) ||
+                    count > 0 ||
+                    s.rules.any((rule) => rule.category == category);
                 final label = category == 'User-defined'
                     ? 'Personal / uncategorized'
                     : category;
@@ -754,7 +759,12 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
       (k) => k.name,
     ).where((g) => _category == null || g.key.category == _category).toList();
     final hosts = ranked(insights.destinations, (k) => k);
-    final knownCategories = {...categories, ...s.rules.map((r) => r.category)};
+    final knownCategories = {
+      ...categories,
+      'Tracking',
+      'Other listed',
+      ...s.rules.map((r) => r.category),
+    };
     return [
       _title(
         'Destinations',
@@ -789,7 +799,9 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
         if (groups.isEmpty)
           InsightPanel(
             child: Text(
-              _category != null && !s.rules.any((r) => r.category == _category)
+              _category != null &&
+                      !s.lists.covers(_category!) &&
+                      !s.rules.any((r) => r.category == _category)
                   ? 'No ${_category!.toLowerCase()} rules in your catalog yet. You can label a destination in Flags & sources.'
                   : 'No retained records match this selection.',
             ),
@@ -824,17 +836,52 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
 
   void _openApplications() => setState(() => _page = _Page.apps);
 
-  List<Widget> _applications(List<ObservedConnection> records) {
+  List<Widget> _applications(
+    ObservationSnapshot s,
+    List<ObservedConnection> records,
+  ) {
+    final traffic = TrafficSummary(records);
     final groups = <String, List<ObservedConnection>>{};
     for (final record in records) {
       groups.putIfAbsent(record.applicationKey, () => []).add(record);
     }
     final apps = ranked(groups, (k) => k);
+    final maxCount = apps.isEmpty ? 1 : apps.first.value.length;
+    if (_byVolume) {
+      apps.sort((a, b) {
+        final bytes = (traffic.apps[b.key]?.total ?? -1).compareTo(
+          traffic.apps[a.key]?.total ?? -1,
+        );
+        return bytes == 0 ? a.key.compareTo(b.key) : bytes;
+      });
+    }
     return [
       _title(
         'Applications',
         'Choose an app or helper to see its DNS lookups, connections and matched services.',
       ),
+      TrafficPanel(
+        snapshot: s,
+        summary: traffic,
+        archived: _controller.viewingArchive,
+      ),
+      const SizedBox(height: 14),
+      if (traffic.apps.isNotEmpty)
+        Wrap(
+          spacing: 8,
+          children: [
+            ChoiceChip(
+              label: const Text('Most records'),
+              selected: !_byVolume,
+              onSelected: (_) => setState(() => _byVolume = false),
+            ),
+            ChoiceChip(
+              label: const Text('Most data'),
+              selected: _byVolume,
+              onSelected: (_) => setState(() => _byVolume = true),
+            ),
+          ],
+        ),
       if (apps.isEmpty)
         const InsightPanel(
           child: Text(
@@ -845,9 +892,19 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
         RankedRecordTile(
           title: app.value.first.processLabel,
           subtitle:
+              '${traffic.apps[app.key] == null ? "" : "${traffic.apps[app.key]!.label} · "}'
               '${app.value.map((r) => r.destination).toSet().length} destinations · ${app.value.where((r) => r.isFlagged).length} flagged · ${app.value.where((r) => r.blocked).length} blocked',
-          count: app.value.length,
-          maxCount: apps.first.value.length,
+          count: _byVolume
+              ? traffic.apps[app.key]?.total ?? 0
+              : app.value.length,
+          maxCount: _byVolume
+              ? traffic.apps[apps.first.key]?.total ?? 0
+              : maxCount,
+          valueLabel: _byVolume
+              ? (traffic.apps[app.key] == null
+                    ? 'No report'
+                    : formatBytes(traffic.apps[app.key]!.total))
+              : null,
           icon: Icons.apps,
           onTap: () => _explore(
             RecordFilter.all,
@@ -871,6 +928,7 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
                     r.processLabel,
                     r.applicationKey,
                     r.destination,
+                    if (r.aliasTarget != null) r.aliasTarget!,
                     r.remoteAddress,
                     r.state,
                     ...r.flags.map((f) => f.name),
@@ -884,7 +942,16 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
         pairs.putIfAbsent(key, () => []).add(row);
       }
     }
-    final topPairs = ranked(pairs, (k) => '${k.app} ${k.host}').take(4);
+    final traffic = TrafficSummary(_scope == null ? const [] : rows);
+    final rankedPairs = ranked(pairs, (k) => '${k.app} ${k.host}');
+    if (_byVolume) {
+      rankedPairs.sort(
+        (a, b) => (traffic.pairs[b.key]?.total ?? -1).compareTo(
+          traffic.pairs[a.key]?.total ?? -1,
+        ),
+      );
+    }
+    final topPairs = rankedPairs.take(4);
     final pair = _pair;
     final visible = pair == null
         ? rows
@@ -961,7 +1028,8 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
                     '${group.value.first.processLabel} → ${group.key.host}',
                   ),
                   subtitle: Text(
-                    '${group.value.where((r) => r.isDNS).length} DNS lookups · ${group.value.where((r) => !r.isDNS).length} connections',
+                    '${group.value.where((r) => r.isDNS).length} DNS lookups · ${group.value.where((r) => !r.isDNS).length} connections'
+                    '${traffic.pairs[group.key] == null ? "" : " · ${traffic.pairs[group.key]!.label}"}',
                   ),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => setState(() {
@@ -1058,7 +1126,7 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
           ),
           const SizedBox(height: 10),
           const Text(
-            'A domain flag includes subdomains. Personal flags highlight matches for review. Only the built-in blocking list can stop traffic.',
+            'A domain flag includes subdomains. Personal flags highlight matches for review. Manage blocking separately in Protection → Blocklists.',
           ),
           const SizedBox(height: 10),
           Align(
@@ -1077,6 +1145,10 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
       const Text('Your saved labels will appear here.'),
     for (final f in s.rules.where((f) => f.isUserRule)) _ruleTile(f),
     _heading('Built-in rules'),
+    if (s.lists.available)
+      Text(
+        'List matches appear on activity records. Manage the ${s.lists.level} profile in Protection → Blocklists.',
+      ),
     Text(
       'Catalog ${s.catalogVersion} · ${s.rules.where((f) => !f.isUserRule).length} rules. Expand a rule to inspect its evidence.',
     ),
@@ -1162,7 +1234,7 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
           overflow: TextOverflow.ellipsis,
         ),
         subtitle: Text(
-          '${row.processLabel} · ${_controller.viewingArchive ? '${MaterialLocalizations.of(context).formatShortDate(row.lastSeen)} ' : ''}${clockLabel(row.lastSeen, seconds: true)}\n${row.state}${names.isEmpty ? '' : ' · $names'}',
+          '${row.processLabel} · ${_controller.viewingArchive ? '${MaterialLocalizations.of(context).formatShortDate(row.lastSeen)} ' : ''}${clockLabel(row.lastSeen, seconds: true)}\n${row.state}${row.measured ? " · ↓ ${formatBytes(row.bytesIn!)} ↑ ${formatBytes(row.bytesOut!)}" : ""}${names.isEmpty ? '' : ' · $names'}',
         ),
         isThreeLine: true,
         trailing: const Icon(Icons.chevron_right),
@@ -1172,7 +1244,17 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
   }
 
   Future<void> _details(ObservedConnection row) async {
-    if (await showRecordDetails(context, row) != true || !mounted) return;
+    final action = await showRecordDetails(context, row, _controller.snapshot!);
+    if (!mounted || action == null) return;
+    if (action != RecordAction.flag) {
+      await changeAppBlock(
+        context,
+        _controller,
+        row.blockTarget!,
+        enabled: action == RecordAction.block,
+      );
+      return;
+    }
     setState(() {
       _flagVisit++;
       _page = _Page.flags;

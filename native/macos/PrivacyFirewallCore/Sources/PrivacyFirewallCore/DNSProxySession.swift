@@ -192,7 +192,11 @@ public final class DNSProxySession {
     status = "DNS forwarding needs attention. Checking again."
     if startup || unhealthyChecks >= 2 {
       healthCheck = nil
+      // Restore DNS first. Stop may promote a pending update, so only
+      // roll back the version that was actually enforcing this session.
+      let failedVersion = blockingEnabled ? monitor.sessionListVersion : nil
       await stop()
+      if let failedVersion { monitor.rollBackLists(failedVersion: failedVersion) }
       if !needsCleanup { status = "DNS switched off after its health check failed." }
     }
   }

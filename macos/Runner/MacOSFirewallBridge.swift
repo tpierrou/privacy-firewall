@@ -10,6 +10,13 @@ final class MacOSFirewallBridge {
   private let installation = ObserverInstallation()
 
   private let dnsSession: DNSProxySession?
+  private var checkingLists = false
+  private let updateURL: URL? = {
+    guard let file = Bundle.main.resourceURL?.appendingPathComponent("Blocklists/update-url"),
+      let text = try? String(contentsOf: file, encoding: .utf8)
+    else { return nil }
+    return URL(string: text)
+  }()
 
   init(messenger: FlutterBinaryMessenger) {
     let archiveURL = FileManager.default.urls(
@@ -20,6 +27,14 @@ final class MacOSFirewallBridge {
     dnsSession = monitor.map { DNSProxySession(monitor: $0) }
     channel = FlutterMethodChannel(name: "com.privacyfirewall/desktop", binaryMessenger: messenger)
     if dnsAvailable { Task { await dnsSession?.recover() } }
+    if dnsAvailable {
+      Task { [weak self] in
+        while let active = self?.dnsAvailable, active {
+          await self?.checkLists()
+          try? await Task.sleep(nanoseconds: 24 * 3600 * 1_000_000_000)
+        }
+      }
+    }
     channel.setMethodCallHandler { [weak self] call, result in
       self?.handle(call, result: result)
     }
@@ -31,6 +46,57 @@ final class MacOSFirewallBridge {
       case "getObservationSnapshot":
         guard let monitor else { throw BridgeError.monitorUnavailable }
         readObservationSnapshot(monitor, result: result)
+      case "setAppBlock":
+        guard let monitor, dnsAvailable, monitor.hasVerifiedLists,
+          let args = call.arguments as? [String: Any], let app = args["app"] as? String,
+          let destination = args["destination"] as? String, let enabled = args["enabled"] as? Bool
+        else { throw BridgeError.invalidInput }
+        do {
+          try monitor.setAppBlock(app: app, destination: destination, enabled: enabled)
+          result(nil)
+        } catch {
+          result(
+            FlutterError(
+              code: "app_rule_failed",
+              message:
+                "Could not save this app rule. Check Always allow, the 500-rule limit and the reserved health check example.com.",
+              details: nil))
+        }
+      case "saveLists":
+        guard let monitor, !needsDNSCleanup, monitor.activeMode == nil,
+          let args = call.arguments as? [String: Any], let settings = args["settings"],
+          let registry = args["registry"] as? String
+        else { throw BridgeError.invalidInput }
+        let data = try JSONSerialization.data(withJSONObject: settings)
+        Task {
+          do {
+            var brokers: BrokerRegistry?
+            if registry == "download" {
+              let csv = try await ListDownload.read(BrokerRegistry.url, limit: 4_000_000)
+              brokers = try BrokerRegistry(csv: csv)
+            } else if registry == "remove" {
+              brokers = BrokerRegistry()
+            }
+            guard !needsDNSCleanup else { throw ListError.invalidSettings }
+            let imported = brokers
+            try await Task.detached {
+              try monitor.saveLists(data, brokers: imported)
+            }.value
+            result(nil)
+          } catch {
+            result(
+              FlutterError(
+                code: "lists_failed",
+                message:
+                  "Could not save your settings. Check the registry download and domain entries. Previous settings were kept.",
+                details: nil))
+          }
+        }
+      case "checkLists":
+        Task {
+          await checkLists(manual: true)
+          result(nil)
+        }
       case "setActivityRecordLimits":
         guard let monitor, let arguments = call.arguments as? [String: Int],
           let recent = arguments["recent"], let saved = arguments["saved"],
@@ -71,13 +137,16 @@ final class MacOSFirewallBridge {
         else { throw BridgeError.invalidInput }
         guard !needsDNSCleanup, monitor.activeMode == nil else { throw BridgeError.invalidInput }
         if mode == "networkExtension", dnsAvailable, let dnsSession {
+          guard monitor.hasVerifiedLists else { throw BridgeError.monitorUnavailable }
           try dnsSession.start(using: installation, mode: .observeOnly)
         } else {
           try monitor.start(mode: mode)
         }
         result(nil)
       case "enableDNSBlocking":
-        guard dnsAvailable, let dnsSession else { throw BridgeError.monitorUnavailable }
+        guard dnsAvailable, monitor?.hasVerifiedLists == true, let dnsSession else {
+          throw BridgeError.monitorUnavailable
+        }
         guard let arguments = call.arguments as? [String: Bool],
           let recordActivity = arguments["recordActivity"]
         else { throw BridgeError.invalidInput }
@@ -170,6 +239,39 @@ final class MacOSFirewallBridge {
     }
   }
 
+  private func checkLists(manual: Bool = false) async {
+    guard let monitor, !checkingLists else { return }
+    checkingLists = true
+    defer { checkingLists = false }
+    do {
+      let data: Data
+      if let updateURL {
+        data = try await ListDownload.read(updateURL, limit: DomainIndex.maxBytes)
+      } else {
+        // Development builds can receive releases locally without a hosted feed.
+        guard
+          let folder = FileManager.default.urls(
+            for: .applicationSupportDirectory, in: .userDomainMask
+          ).first
+        else { return }
+        let file = folder.appendingPathComponent("PrivacyFirewall/Blocklists/incoming.pfl")
+        guard FileManager.default.fileExists(atPath: file.path) else {
+          if manual {
+            monitor.setListStatus("No local update found. This build has no online feed.")
+          }
+          return
+        }
+        guard let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+          size <= DomainIndex.maxBytes
+        else { throw ListError.invalidList }
+        data = try Data(contentsOf: file)
+      }
+      try await Task.detached(priority: .utility) { try monitor.installLists(data) }.value
+    } catch {
+      monitor.setListStatus("List update failed. Previous rules kept.")
+    }
+  }
+
   private func readObservationSnapshot(
     _ monitor: ConnectionMonitor, result: @escaping FlutterResult
   ) {
@@ -184,6 +286,7 @@ final class MacOSFirewallBridge {
               message: "Could not read the current activity.", details: nil))
           return
         }
+        snapshot["onlineListUpdates"] = self.updateURL != nil
         snapshot["installationStatus"] = self.installation.status
         snapshot["extensionBundled"] = self.hasBundledSystemExtension
         snapshot["dnsAvailable"] = self.dnsAvailable

@@ -89,6 +89,11 @@ class ActivityController extends ChangeNotifier {
     }
   }
 
+  Future<void> saveLists(Map<String, Object> options) =>
+      _execute(() => service.saveLists(options));
+  Future<void> setAppBlock(AppBlock rule, {required bool enabled}) =>
+      _execute(() => service.setAppBlock(rule, enabled: enabled));
+  Future<void> checkLists() => _execute(service.checkLists);
   Future<void> start(String mode) =>
       _execute(() => service.startObservation(mode));
   Future<void> enableDNSBlocking({required bool recordActivity}) =>

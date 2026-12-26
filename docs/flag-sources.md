@@ -1,6 +1,6 @@
 # Sources and the meaning of a flag
 
-## Current default: small, inspectable evidence catalog
+## Documented analytics hosts
 
 `StarterFlagCatalog` contains five independently authored records for documented
 analytics ingestion hosts: Google Analytics (default/EU), Amplitude (default/EU),
@@ -25,27 +25,11 @@ user wants to flag that exact address; it does not identify a company/domain.
 User domain flags include subdomains. Raw IPs are never converted into domain
 matches through reverse DNS or whole-CDN ownership assumptions.
 
-## Recommended expansion
+## Domain lists and registry
 
-Evaluate a pinned release/commit of **HaGeZi Normal** as a broad baseline of
-advertising/tracking/unwanted domains, with the final dataset integration
-reviewed before redistribution. It is not a per-company identity database or
-proof of the purpose of an individual connection. Avoid importing an aggressive
-list and calling every entry a tracker or malware.
+The signed macOS app includes HaGeZi Pro and a supported subset of AdGuard DNS Filter. A rule match describes a listed destination. It does not identify the initiating webpage or establish what was sent. The optional California registry identifies exact primary websites only. A listed business can operate a privacy or opt-out page on the same host.
 
-The project publishes its lists under GPL-3.0 and documents redistribution and
-upstream-source considerations. This is not a non-commercial-only licence, but
-its conditions and the final source-code/distribution licence must be reviewed
-together. No HaGeZi data is bundled/downloaded in this milestone, and no licence
-is silently selected for the user's original code.
-
-- [HaGeZi published licensing guidance](https://github.com/hagezi/dns-blocklists/blob/main/FAQ.md#15-licensing-and-liability)
-- [HaGeZi licence](https://github.com/hagezi/dns-blocklists/blob/main/LICENSE)
-
-For company explanations, maintain a separately versioned evidence database
-using provider documentation and reviewed contributions. Preserve Unknown when
-ownership, CNAME indirection, or attribution is uncertain. A list of domains
-alone does not justify a company or data-broker label.
+Read [blocklist scope, source licenses and update verification](blocklists.md) before packaging. Keep evidence of company ownership and endpoint purpose separate from list membership.
 
 ## Sources not included by default
 
@@ -58,12 +42,3 @@ software licences and data licences must not be confused.
 - [DuckDuckGo data licence](https://github.com/duckduckgo/tracker-radar/blob/main/LICENSE)
 - [Disconnect data licence](https://github.com/disconnectme/disconnect-tracking-protection/blob/master/LICENSE)
 - [Ghostery data licence](https://github.com/ghostery/trackerdb/blob/main/LICENSE)
-
-## Before a production updater
-
-Record dataset identity, version/commit, content hash, source URL, licence,
-attributions, scope, category definitions, and review date. Authenticate updates
-with a pinned signing key, enforce size/schema limits, and retain last-known-good
-data. Keep classification entirely local; never send observed destinations to
-an intelligence API. Update fetching and dataset import are deliberately not
-implemented in this milestone.

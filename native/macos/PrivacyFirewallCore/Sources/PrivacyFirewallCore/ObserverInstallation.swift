@@ -151,15 +151,20 @@ public final class ObserverInstallation: NSObject, OSSystemExtensionRequestDeleg
 /// configuration alone is never reported as a healthy live collector.
 public final class ObserverClient {
   private var connection: NSXPCConnection?
+  private var sentRules: [AppBlock] = []
 
   public init() {}
 
-  public func fetch(mode: DNSProxySession.Mode, completion: @escaping (ObserverBatch?) -> Void) {
+  public func fetch(
+    mode: DNSProxySession.Mode, policy: DomainPolicy, appBlocks: [AppBlock],
+    completion: @escaping (ObserverBatch?) -> Void
+  ) {
     guard let team = ObserverConfiguration.signingTeam() else {
       completion(nil)
       return
     }
-    if connection == nil {
+    let needsPolicy = connection == nil
+    if needsPolicy {
       let connection = NSXPCConnection(
         machServiceName: "\(team).\(ObserverConfiguration.bundleIdentifier)", options: [])
       connection.remoteObjectInterface = NSXPCInterface(with: ObservationXPC.self)
@@ -179,11 +184,45 @@ public final class ObserverClient {
       gate.finish(nil)
       return
     }
+    // A failed exchange closes the client and resets sentRules before retry.
+    let changed = sentRules != appBlocks
+    sentRules = appBlocks
+    func readAfterUpdate() {
+      if changed {
+        guard let data = try? JSONEncoder().encode(appBlocks) else {
+          gate.finish(nil)
+          return
+        }
+        remote.updateAppBlocks(data) { accepted in
+          if accepted { Self.read(remote, mode: mode, gate: gate) } else { gate.finish(nil) }
+        }
+      } else {
+        Self.read(remote, mode: mode, gate: gate)
+      }
+    }
+    if needsPolicy {
+      guard let settings = try? JSONEncoder().encode(policy.settings) else {
+        gate.finish(nil)
+        return
+      }
+      remote.configurePolicy(settings, signedIndex: policy.index?.signedData ?? Data()) {
+        accepted in
+        if accepted { readAfterUpdate() } else { gate.finish(nil) }
+      }
+    } else {
+      readAfterUpdate()
+    }
+  }
+
+  private static func read(
+    _ remote: ObservationXPC, mode: DNSProxySession.Mode, gate: ReplyGate<ObserverBatch?>
+  ) {
     // A block-only client never subscribes to activity or requests records.
     if mode == .blockOnly {
-      remote.renewBlockingLease { ready, failures in
+      remote.renewBlockingLease { ready, failures, socketsActive in
         var health = ObserverBatch(connections: [], evictedRecords: 0)
         health.dnsReady = ready
+        health.socketsActive = socketsActive
         health.dnsRelayFailures = failures
         gate.finish(health)
       }
@@ -191,7 +230,9 @@ public final class ObserverClient {
     }
     let read = mode == .blockAndObserve ? remote.readDNSBlockingSnapshot : remote.readSnapshot
     read { data in
-      guard let data, data.count <= 2_000_000,
+      // Each of the 2,000 records may now include 16 alias names of
+      // up to 253 ASCII bytes in addition to the original metadata.
+      guard let data, data.count <= 12_000_000,
         let batch = try? JSONDecoder().decode(ObserverBatch.self, from: data),
         batch.schemaVersion == 1, batch.connections.count <= 2000,
         batch.connections.allSatisfy({
@@ -222,6 +263,7 @@ public final class ObserverClient {
   }
 
   public func close() {
+    sentRules = []
     connection?.invalidate()
     connection = nil
   }

@@ -19,7 +19,7 @@ public struct FlagRule: Codable, Equatable, Sendable {
   ) throws {
     guard !id.isEmpty, id.count <= 100, !name.trimmingCharacters(in: .whitespaces).isEmpty,
       name.count <= 100, reason.count <= 600, category.count <= 80,
-      ["user", "providerDocumentation"].contains(origin)
+      ["user", "providerDocumentation", "blocklist", "registry"].contains(origin)
     else { throw FlagError.invalidRule }
     if let ip = canonicalIPAddress(pattern) {
       self.kind = "ip"

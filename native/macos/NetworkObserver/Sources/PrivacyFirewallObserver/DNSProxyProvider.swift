@@ -48,37 +48,60 @@ final class DNSProxyProvider: NEDNSProxyProvider {
       }
       let id = UUID()
       let buffer = ObservationService.shared.buffer
+      var aliases = DNSAliases()
       let relay = DNSRelay(
         flow: io, queue: self.queue,
         refusal: { bytes, endpoint in
           guard let question = DNSQuestion(bytes) else { return nil }
-          let refuse =
-            ObservationService.shared.blockingPermitted
-            && DNSBlockingPolicy.domains.contains(question.hostname)
+          let recordID = "dns:\(UUID())"
+          let policy = ObservationService.shared.blockingPolicy()
+          let decision = policy?.decision(question.hostname)
+          let appBlocked =
+            decision != .allow
+            && identity.map {
+              ObservationService.shared.blockingPolicy(for: $0.uid)?.appBlocks.blocks(
+                app: app, host: question.hostname) == true
+            } == true
+          let refuse = decision?.blocks == true || appBlocked
+          if !refuse {
+            aliases.sent(question, resolver: endpoint.debugDescription, recordID: recordID)
+          }
           if let identity, buffer.hasSubscriber(uid: identity.uid),
             case .hostPort(let host, let port) = endpoint
           {
             if !refuse {
               buffer.sent(bytes, resolver: endpoint.debugDescription, uid: identity.uid, flow: id)
             }
-            buffer.append(
-              ObservedConnection(
-                id: "dns:\(UUID())", source: "dnsProxy",
-                appName: app.isEmpty ? "Unknown application" : app,
-                appIdentifier: app.isEmpty ? nil : app,
-                pid: Int(identity.pid),
-                remoteAddress: canonicalIPAddress(String(describing: host)) ?? "",
-                remotePort: Int(port.rawValue), hostname: question.hostname,
-                transport: io.isTCP ? "tcp" : "udp",
-                state: refuse ? "Refused locally" : "Forwarding attempted",
-                hostnameSource: "DNS question"),
-              uid: identity.uid)
+            var row = ObservedConnection(
+              id: recordID, source: "dnsProxy",
+              appName: app.isEmpty ? "Unknown application" : app,
+              appIdentifier: app.isEmpty ? nil : app,
+              pid: Int(identity.pid),
+              remoteAddress: canonicalIPAddress(String(describing: host)) ?? "",
+              remotePort: Int(port.rawValue), hostname: question.hostname,
+              transport: io.isTCP ? "tcp" : "udp",
+              state: refuse ? "Refused locally" : "Forwarding attempted",
+              hostnameSource: "DNS question")
+            if appBlocked { row.appBlockMatch = true }
+            buffer.append(row, uid: identity.uid)
           }
           return refuse ? question.refusal() : nil
         },
         onResponse: { bytes, endpoint in
-          guard let owner else { return }
-          buffer.received(bytes, resolver: endpoint.debugDescription, owner: owner, flow: id)
+          let resolver = endpoint.debugDescription
+          if let answer = aliases.received(bytes, resolver: resolver) {
+            let policy = ObservationService.shared.blockingPolicy()
+            let denied = policy?.blockedAlias(
+              for: answer.question.hostname, targets: answer.targets)
+            if let identity {
+              buffer.recordAlias(
+                uid: identity.uid, recordID: answer.recordID,
+                targets: answer.targets, refused: denied != nil)
+            }
+            if denied != nil { return answer.question.refusal() }
+          }
+          if let owner { buffer.received(bytes, resolver: resolver, owner: owner, flow: id) }
+          return nil
         }, onFailure: { ObservationService.shared.relayFailed() },
         onClose: { [weak self] in
           if let identity { buffer.closeFlow(id, uid: identity.uid) }

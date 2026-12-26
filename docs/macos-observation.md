@@ -108,7 +108,7 @@ saved, tracking-success score, or sensor-data transmission is inferred.
 
 ## Signed hostname observer
 
-The optional socket filter records outbound connection metadata. It prefers the hostname supplied by macOS. For a TCP connection to port 443 with an unknown hostname, it requests up to 16,389 bytes of the initial outbound TLS handshake to read a visible server name. The parser skips encrypted ClientHello names and discards the handshake bytes. During explicitly enabled DNS blocking, the filter may drop matching connections on ports 80 and 443. The separate DNS proxy observes ordinary DNS and can refuse exact blocked domains. See the [DNS testing guide](macos-dns-test.md).
+The optional socket filter records outbound connection metadata. It prefers the hostname supplied by macOS. For a TCP connection to port 443 with an unknown hostname, it requests up to 16,389 bytes of the initial outbound TLS handshake to read a visible server name. The parser skips encrypted ClientHello names and discards the handshake bytes. During blocking, broad domain lists cover ports 80 and 443. [App-specific rules](macos-dns-test.md#test-app-blocks-and-traffic-volumes) cover identified sockets on any port. Statistics and close reports supply byte counts. The separate DNS proxy observes ordinary DNS and can refuse matching names and CNAME answers. See the [DNS testing guide](macos-dns-test.md).
 
 App identity is resolved from the kernel's
 **source-app audit token**, not the iOS-only `sourceAppIdentifier`, a reverse-DNS
@@ -144,6 +144,8 @@ role), register the two explicit IDs, enable the relevant capabilities, and
 generate/download the matching profiles. See Apple's
 [Developer ID certificate instructions](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/)
 and [Network Extension entitlement reference](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.networking.networkextension).
+
+First [prepare and verify the signed DNS lists](blocklists.md#prepare-a-signed-build).
 
 ```sh
 export PF_SIGN_IDENTITY='Developer ID Application: your name (YOURTEAMID)'

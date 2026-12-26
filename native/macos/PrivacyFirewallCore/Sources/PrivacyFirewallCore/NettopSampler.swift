@@ -40,11 +40,14 @@ public enum NettopSampler {
       else {
         return connection
       }
-      return ObservedConnection(
+      var result = ObservedConnection(
         id: connection.id, source: connection.source,
         appName: app.localizedName ?? connection.appName, appIdentifier: app.bundleIdentifier,
         pid: pid, remoteAddress: connection.remoteAddress, remotePort: connection.remotePort,
         transport: connection.transport, state: connection.state, timestamp: connection.lastSeen)
+      result.bytesIn = connection.bytesIn
+      result.bytesOut = connection.bytesOut
+      return result
     }
   }
 
@@ -56,12 +59,16 @@ public enum NettopSampler {
     var result: [ObservedConnection] = []
     var recognizedHeader = false
     var stateColumn = 1
+    var inbound: Int?
+    var outbound: Int?
     for line in csv.split(whereSeparator: \.isNewline) {
       let fields = csvFields(String(line))
       guard let first = fields.first else { continue }
       if first.isEmpty, let index = fields.firstIndex(of: "state") {
         recognizedHeader = true
         stateColumn = index
+        inbound = fields.firstIndex(of: "bytes_in")
+        outbound = fields.firstIndex(of: "bytes_out")
         processName = nil
         continue
       }
@@ -79,11 +86,19 @@ public enum NettopSampler {
         else { continue }
         let state = fields.indices.contains(stateColumn) ? fields[stateColumn] : ""
         if state.lowercased() == "listen" { continue }
-        result.append(
-          ObservedConnection(
-            id: "nettop:\(processID):\(first)", source: "nettopSnapshot", appName: processName,
-            pid: processID, remoteAddress: remote.0, remotePort: remote.1,
-            transport: transport, state: state.isEmpty ? "Observed" : state, timestamp: timestamp))
+        func counter(_ column: Int?) -> Int? {
+          guard let column, fields.indices.contains(column), let bytes = Int(fields[column]),
+            bytes >= 0
+          else { return nil }
+          return bytes
+        }
+        var record = ObservedConnection(
+          id: "nettop:\(processID):\(first)", source: "nettopSnapshot", appName: processName,
+          pid: processID, remoteAddress: remote.0, remotePort: remote.1,
+          transport: transport, state: state.isEmpty ? "Observed" : state, timestamp: timestamp)
+        record.bytesIn = counter(inbound)
+        record.bytesOut = counter(outbound)
+        result.append(record)
       } else {
         // A malformed/unknown process header must not inherit the preceding PID.
         processName = nil

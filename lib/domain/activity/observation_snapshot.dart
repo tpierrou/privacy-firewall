@@ -1,3 +1,5 @@
+import 'blocklists.dart';
+
 class EndpointFlag {
   const EndpointFlag({
     required this.id,
@@ -15,7 +17,12 @@ class EndpointFlag {
     final kind = _string(map, 'kind');
     final origin = _string(map, 'origin');
     if (!['ip', 'domain'].contains(kind) ||
-        !['user', 'providerDocumentation'].contains(origin) ||
+        ![
+          'user',
+          'providerDocumentation',
+          'blocklist',
+          'registry',
+        ].contains(origin) ||
         map['includesSubdomains'] is! bool) {
       throw const FormatException('Invalid flag rule.');
     }
@@ -53,6 +60,10 @@ class ObservedConnection {
     this.appIdentifier,
     this.pid,
     this.hostname,
+    this.aliasTarget,
+    this.bytesIn,
+    this.bytesOut,
+    this.appBlockMatch = false,
     this.hostnameSource,
     this.possibleDNSHostname,
   });
@@ -75,6 +86,10 @@ class ObservedConnection {
       remoteAddress: _string(map, 'remoteAddress'),
       remotePort: port,
       hostname: _optionalString(map, 'hostname'),
+      bytesIn: _bytes(map, 'bytesIn'),
+      bytesOut: _bytes(map, 'bytesOut'),
+      appBlockMatch: map['appBlockMatch'] == true,
+      aliasTarget: (map['aliasChain'] as List?)?.cast<String>().join(' → '),
       hostnameSource: _optionalString(map, 'hostnameSource'),
       possibleDNSHostname: _optionalString(map, 'possibleDNSHostname'),
       transport: _string(map, 'transport'),
@@ -88,10 +103,29 @@ class ObservedConnection {
   }
 
   final String id, source, appName, remoteAddress, transport, state;
-  final String? appIdentifier, hostname, hostnameSource, possibleDNSHostname;
+  final String? aliasTarget,
+      appIdentifier,
+      hostname,
+      hostnameSource,
+      possibleDNSHostname;
   bool get isDNS => source == 'dnsProxy';
   bool get refused => isDNS && state == 'Refused locally';
-  final int? pid;
+  final int? pid, bytesIn, bytesOut;
+  final bool appBlockMatch;
+  bool get measured => !isDNS && bytesIn != null && bytesOut != null;
+  AppBlock? get blockTarget {
+    final app = appIdentifier;
+    if (app == null ||
+        app.isEmpty ||
+        source == 'nettopSnapshot' ||
+        destination == 'example.com' ||
+        (isDNS && hostname == null) ||
+        (hostname == null && remoteAddress.isEmpty)) {
+      return null;
+    }
+    return (app: app, destination: destination);
+  }
+
   final int remotePort;
   final DateTime firstSeen, lastSeen;
   final List<EndpointFlag> flags;
@@ -101,6 +135,9 @@ class ObservedConnection {
       (remoteAddress.isEmpty ? 'Address unavailable' : remoteAddress);
   String get applicationKey => appIdentifier ?? appName;
 }
+
+typedef AppBlock = ({String app, String destination});
+typedef TrafficMinute = ({DateTime time, int received, int sent});
 
 typedef ActivityRetentionLimits = ({
   int recent,
@@ -131,6 +168,11 @@ class ObservationSnapshot {
     required this.capacity,
     required this.installationStatus,
     required this.extensionBundled,
+    this.lists = const Blocklists(),
+    this.traffic = const [],
+    this.appBlocks = const [],
+    this.appBlocksPending = false,
+    this.socketsActive = false,
     this.archiveDays = defaultArchiveDays,
     this.archiveMiB = defaultArchiveMiB,
     this.archiveCapacity = defaultArchiveCapacity,
@@ -154,6 +196,11 @@ class ObservationSnapshot {
       throw const FormatException('Unsupported observation snapshot.');
     }
     final records = _maps(map['connections']);
+    final traffic = _maps(map['traffic'] ?? const []);
+    final blocks = _maps(map['appBlocks'] ?? const []);
+    if (traffic.length > 1441 || blocks.length > 500) {
+      throw const FormatException('Too many samples or app rules.');
+    }
     final rules = _maps(map['rules']);
     final capacity = _int(map, 'capacity');
     final archiveCapacity = map.containsKey('archiveCapacity')
@@ -192,6 +239,20 @@ class ObservationSnapshot {
       connections: records
           .map(ObservedConnection.fromMap)
           .toList(growable: false),
+      traffic: [
+        for (final m in traffic)
+          (
+            time: _date(m['time']),
+            received: _bytes(m, 'received')!,
+            sent: _bytes(m, 'sent')!,
+          ),
+      ],
+      appBlocks: [
+        for (final r in blocks)
+          (app: _string(r, 'app'), destination: _string(r, 'destination')),
+      ],
+      appBlocksPending: map['appBlocksPending'] == true,
+      socketsActive: map['socketsActive'] == true,
       rules: rules.map(EndpointFlag.fromMap).toList(growable: false),
       catalogVersion: _string(map, 'catalogVersion'),
       evictedRecords: _int(map, 'evictedRecords'),
@@ -201,6 +262,12 @@ class ObservationSnapshot {
       installationStatus: _string(map, 'installationStatus'),
       extensionBundled: map['extensionBundled'] as bool,
       archiveCapacity: archiveCapacity,
+      lists: map['lists'] is Map
+          ? Blocklists.fromMap(
+              map['lists'] as Map,
+              map['onlineListUpdates'] == true,
+            )
+          : const Blocklists(),
       archiveDays: archiveDays,
       archiveMiB: archiveMiB,
       archiveAvailable: map['archiveAvailable'] == true,
@@ -218,6 +285,10 @@ class ObservationSnapshot {
     );
   }
 
+  final Blocklists lists;
+  final List<TrafficMinute> traffic;
+  final List<AppBlock> appBlocks;
+  final bool appBlocksPending, socketsActive;
   final int archiveCapacity, archiveDays, archiveMiB;
   final bool archiveAvailable;
   final bool running,
@@ -269,6 +340,13 @@ String _string(Map<String, Object?> map, String key) {
 String? _optionalString(Map<String, Object?> map, String key) {
   if (map[key] == null) return null;
   return _string(map, key);
+}
+
+int? _bytes(Map<String, Object?> map, String key) {
+  if (map[key] == null) return null;
+  final count = _int(map, key);
+  if (count < 0) throw const FormatException('Negative byte count.');
+  return count;
 }
 
 int _int(Map<String, Object?> map, String key) {

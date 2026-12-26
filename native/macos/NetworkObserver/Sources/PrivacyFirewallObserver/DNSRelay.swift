@@ -19,7 +19,7 @@ final class DNSRelay {
   private let flow: DNSFlowIO
   private let queue: DispatchQueue
   private let refusal: (Data, NWEndpoint) -> Data?
-  private let onResponse: (Data, NWEndpoint) -> Void
+  private let onResponse: (Data, NWEndpoint) -> Data?
   private let onFailure: () -> Void
   private let onClose: () -> Void
   private var peers: [NWEndpoint: NWConnection] = [:]
@@ -35,7 +35,7 @@ final class DNSRelay {
 
   init(
     flow: DNSFlowIO, queue: DispatchQueue, refusal: @escaping (Data, NWEndpoint) -> Data?,
-    onResponse: @escaping (Data, NWEndpoint) -> Void = { _, _ in },
+    onResponse: @escaping (Data, NWEndpoint) -> Data? = { _, _ in nil },
     onFailure: @escaping () -> Void = {},
     onClose: @escaping () -> Void
   ) {
@@ -179,8 +179,7 @@ final class DNSRelay {
   }
 
   private func deliver(_ message: Data, from endpoint: NWEndpoint) {
-    onResponse(message, endpoint)
-    enqueue(message, from: endpoint)
+    enqueue(onResponse(message, endpoint) ?? message, from: endpoint)
   }
 
   private func enqueue(_ message: Data, from endpoint: NWEndpoint) {

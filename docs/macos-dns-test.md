@@ -1,6 +1,6 @@
 # Test system-wide hostname coverage on a Mac
 
-Use the signed Privacy Firewall app in Applications on macOS 15 or later. DNS blocking is opt-in and stays on while the app runs. While blocking, closing the window keeps the app running. Quitting stops the DNS session. The five analytics domains are the same exact hosts shown in Flags & sources. The sixth host, `blocked.privacy-firewall.test`, is reserved for testing. Personal flags are informational.
+Use the signed Privacy Firewall app in Applications on macOS 15 or later. DNS blocking is opt-in and stays on while the app runs. While blocking, closing the window keeps the app running. Quitting stops the DNS session. Open **Protection → Blocklists → Manage** while stopped to choose [Strict or Custom and add exceptions](blocklists.md). The host `blocked.privacy-firewall.test`, is reserved for testing. Personal flags are informational.
 
 ## Observe domains
 
@@ -37,6 +37,29 @@ Click a count on Overview or a timeline bar to inspect its underlying records. I
 
 In Applications, select a process to review its activity. Open a record for the hostname source, firewall decision and matching rule. **Flag this destination** fills in the address so you can save a local label and category. Removing a personal flag updates the classification of retained records. A browser process identifies which browser contacted an endpoint. Identifying the initiating tab or page requires additional browser data.
 
+## Test app blocks and traffic volumes
+
+Use a signed, notarized installation with extension version 9 or later. This feature is experimental. The packaged extension needs a live test on each target Mac.
+
+1. With protection stopped, choose **Protection → Advanced options → Request macOS observer approval** and approve the connection filter. Leave **Live IP snapshots** off. Start **Observe only**. Check the filter status in Advanced options. If it stays unavailable, DNS records alone cannot populate transfer totals.
+2. Open a new connection, for example with `curl --http1.1 --max-time 10 -o /dev/null https://example.org/`. Inspect **Activity → Connections**. Check the app identity and destination, then allow time for a statistics or close report. Open **Applications → Most data**. Select the app to see app–destination pairs. Missing counters are excluded. Compare repeated requests and look for additional bytes.
+3. For an isolated DNS test, run `dig +time=2 +tries=1 example.org. A`. In Activity open the DNS record attributed to dig, choose **Block for this app** and review the exact pair. Saving a block keeps observation mode unchanged. Repeat the query and check that it still forwards.
+4. Stop, choose **Block & observe** and start. Wait for sync under **Protection → App blocks**. Repeat dig and check for **Refused locally** with an app-specific match. A fresh query from a different app identifier should still forward if no other rule applies. A helper or system resolver can own the lookup instead of the foreground app.
+5. For a socket check, repeat with an unlisted test destination from an identified connection. A domain requires a visible name. An IP-only record permits a rule on that exact address across all ports, which may affect unrelated services sharing that IP. Use a dedicated test server. Confirm another app can still reach it. Existing connections may stay open.
+6. Remove each rule in **Protection → App blocks**. Wait for sync, then retry with a fresh connection. Choose **Stop** and verify connectivity again. **Clear activity history** removes the recent chart and local records while preserving saved app rules. Repeat in **Block only** to verify no new activity appears.
+
+### How to interpret the numbers
+
+The connection filter requests low-frequency [macOS statistics](https://developer.apple.com/documentation/networkextension/nefilterreport) and a final close report for observed outbound sockets. Each report updates cumulative received and sent bytes for one flow. The chart adds only positive changes by the minute they were reported. Hover over a bar to see both totals. Reporting can lag, and short flows or metadata dropped under load can be missing. These counters do not reveal content or establish that personal data was uploaded.
+
+The chart is an in-memory aggregate for the recent time window. It can include bytes from records already evicted for space. The totals and rankings use only retained connections with counters. Saved history shows the latest totals captured for flagged or blocked connections, without a historical minute chart. **Live IP snapshots** instead measure changes from the first sample, can miss short-lived sockets and cannot create app-specific rules. Neither source measures all device traffic.
+
+### Scope and recovery
+
+App rules persist locally and sync on the next authenticated poll, normally within three seconds. Up to 500 exact pairs are supported. Matching uses the source app signing identifier and the current user's blocking lease. A display name, PID or possible DNS hint never grants a match. **Always allow** overrides a visible hostname match. An IP rule can still apply when the hostname is unavailable. Shared DNS caches, encrypted lookups and app helpers can limit attribution.
+
+Only sockets with a matching rule candidate may pause for app identification. If identity cannot be resolved within the 200 ms timeout or the queue is full, the app rule is skipped. Independent global rules still apply. Stopping, losing the lease or switching to observation removes app-specific enforcement. If DNS cleanup fails, follow the recovery instructions above.
+
 ## Compare Chrome, Safari, Firefox and a native client
 
 To also capture connections, open **Protection → Advanced options → Request macOS observer approval** while stopped. Approve the connection filter. Leave **Live IP snapshots** off and start **Block & observe**.
@@ -45,11 +68,11 @@ With each browser's normal privacy settings, visit `https://example.com/` as a c
 
 | Evidence in Activity | Meaning |
 | --- | --- |
-| DNS question / Refused locally | The DNS proxy selected a local refusal for this exact question. |
+| DNS question / Refused locally | The DNS proxy selected a local refusal for the question or an alias in its DNS answer. |
 | DNS question / Forwarding attempted | The proxy selected the resolver endpoint attached to the original datagram or TCP flow. |
 | macOS | The OS supplied the socket hostname. |
 | TLS ClientHello | The observer read a visible host from the initial outbound TLS handshake on TCP port 443. |
-| Connection blocked locally | While blocking is on, the optional socket filter returned a drop verdict for an exact blocked hostname on port 80 or 443. |
+| Connection blocked locally | While blocking is on, the optional socket filter returned a drop verdict for a matching visible hostname on port 80 or 443, or an app rule on any port. |
 | Possible domain from a recent DNS answer | The same process recently received one unambiguous directly matching A/AAAA answer for this IP. The app only displays the hint. |
 
 Cached DNS, pooled connections, encrypted DNS, ECH, and QUIC affect visibility. Compare fresh connections with repeat visits separately and record the browser, VPN state, and observed source. A blank view alone says nothing about whether an ad was blocked. The prototype does not inspect page elements or attribute requests to individual tabs.

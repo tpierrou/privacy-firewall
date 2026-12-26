@@ -12,7 +12,9 @@ Open **Protection**, choose a mode and click **Start**. The app opens stopped wi
 | Block only | Yes | No |
 | Block & observe | Yes | Yes |
 
-On macOS 15 or later the signed app uses the Mac’s DNS proxy slot and forwards allowed lookups to their original resolver. Blocking covers five analytics hosts and a reserved test domain. Personal flags only highlight matches. Under **Advanced options**, select **Live IP snapshots** in Observe only mode to leave DNS unchanged, configure the optional connection filter or adjust activity retention.
+On macOS 15 or later the signed app uses the Mac’s DNS proxy slot and forwards allowed lookups to their original resolver. Under **Protection → Blocklists → Manage**, choose **Strict** for HaGeZi Pro, supported AdGuard DNS rules and five documented analytics hosts, or **Custom** to select sources. Both accept personal exceptions and blocks. The optional California registry only adds context. See [blocklist setup, licensing and updates](docs/blocklists.md). Personal flags only highlight matches. Under **Advanced options**, select **Live IP snapshots** in Observe only mode to leave DNS unchanged, configure the optional connection filter or adjust activity retention.
+
+Use **Applications → Most data** to find high-volume apps and open one to review destinations. In a signed observer record, choose **Block for this app** to restrict one exact destination. The optional connection filter provides socket reports and IP enforcement. [Coverage, measurement and test steps](docs/macos-dns-test.md#test-app-blocks-and-traffic-volumes)
 
 By default, recent activity stays in memory for up to six hours or 30,000 records. Flagged and blocked records are stored locally for up to 30 days, subject to the archive size limits. [Mac testing guide](docs/macos-dns-test.md)
 
@@ -81,7 +83,7 @@ iPhone running iOS 16 or newer.
    establish the control case.
 
 `example.com`, `example.org`, and `example.net` are reserved for documentation
-and testing; no production blocklist is bundled.
+and testing. The iOS demo uses only these test domains.
 
 Android release packages default to unsigned. To sign one, supply an ignored `android/key.properties` with `storeFile` (relative to `android/` or absolute), `storePassword`, `keyAlias` and `keyPassword`.
 

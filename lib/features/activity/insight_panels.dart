@@ -270,11 +270,13 @@ class RankedRecordTile extends StatelessWidget {
     required this.subtitle,
     required this.count,
     required this.maxCount,
+    this.valueLabel,
     required this.icon,
     required this.onTap,
   });
   final String title, subtitle;
   final int count, maxCount;
+  final String? valueLabel;
   final IconData icon;
   final VoidCallback onTap;
   @override
@@ -289,17 +291,17 @@ class RankedRecordTile extends StatelessWidget {
         Text(subtitle),
         const SizedBox(height: 5),
         LinearProgressIndicator(
-          value: count / maxCount,
+          value: maxCount == 0 ? 0 : count / maxCount,
           minHeight: 4,
           borderRadius: BorderRadius.circular(4),
           color: const Color(0xff499376),
           backgroundColor: const Color(0xffeaf0ec),
-          semanticsLabel: '$count retained records',
+          semanticsLabel: valueLabel ?? '$count retained records',
         ),
       ],
     ),
     trailing: Text(
-      '$count ›',
+      '${valueLabel ?? count} ›',
       style: const TextStyle(
         color: forest,
         fontSize: 16,

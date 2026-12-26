@@ -27,6 +27,10 @@ task_observer_id="$task_host_id.Observer"
 task_app_group="$PF_TEAM_ID.$task_host_id"
 task_mach_service="$task_app_group.Observer"
 task_resources="$task_root/native/macos/NetworkObserver/Resources"
+task_lists="$task_root/build/blocklists"
+[[ -s "$task_lists/rules.pfl" && -s "$task_lists/public.key" && -s "$task_lists/Sources/manifest.json" ]] || {
+  echo 'Prepare signed rules first. See docs/blocklists.md.' >&2; exit 2;
+}
 task_temp="$(mktemp -d)"
 cleanup() {
   rm -f "$task_temp/host.plist" "$task_temp/observer.plist" "$task_temp/host.entitlements" "$task_temp/observer.entitlements"
@@ -75,6 +79,7 @@ validate_profile "$task_temp/observer.plist" "$task_observer_id"
 }
 
 cd "$task_root"
+swift scripts/sign_blocklists.swift --verify
 flutter --suppress-analytics build macos --release
 mkdir -p "$task_root/build"
 task_output="$(mktemp -d "$task_root/build/observer-build.XXXXXX")"
@@ -112,6 +117,27 @@ for task_component in host observer; do
   /usr/libexec/PlistBuddy -c 'Add :com.apple.security.application-groups array' "$task_temp/$task_component.entitlements"
   /usr/libexec/PlistBuddy -c "Add :com.apple.security.application-groups:0 string $task_app_group" "$task_temp/$task_component.entitlements"
 done
+
+# Ship the original GPL inputs, compiler and notices alongside the derived index.
+mkdir -p "$task_app/Contents/Resources/Blocklists" "$task_extension/Contents/Resources"
+chmod 755 "$task_extension/Contents/Resources" "$task_app/Contents/Resources/Blocklists"
+install -m 644 "$task_lists/public.key" "$task_extension/Contents/Resources/public.key"
+for task_file in public.key rules.pfl; do
+  install -m 644 "$task_lists/$task_file" "$task_app/Contents/Resources/Blocklists/$task_file"
+done
+task_sources="$task_app/Contents/Resources/Blocklists/Sources"
+mkdir -p "$task_sources"
+chmod 755 "$task_sources"
+for task_file in pro adguard HaGeZi-LICENSE AdGuard-LICENSE manifest.json NOTICE.txt compile_blocklists.py; do
+  install -m 644 "$task_lists/Sources/$task_file" "$task_sources/$task_file"
+done
+if [[ -n "${PF_LIST_UPDATE_URL:-}" ]]; then
+  [[ "$PF_LIST_UPDATE_URL" =~ ^https://[a-zA-Z0-9.-]+/[-a-zA-Z0-9_./]+$ ]] || {
+    echo "Use a public HTTPS file URL without credentials or query parameters." >&2; exit 2;
+  }
+  printf '%s' "$PF_LIST_UPDATE_URL" > "$task_app/Contents/Resources/Blocklists/update-url"
+  chmod 644 "$task_app/Contents/Resources/Blocklists/update-url"
+fi
 
 # Sign inside-out with the SAME identity. Do not use --deep to sign unknown code.
 for task_framework in "$task_app"/Contents/Frameworks/*.framework; do

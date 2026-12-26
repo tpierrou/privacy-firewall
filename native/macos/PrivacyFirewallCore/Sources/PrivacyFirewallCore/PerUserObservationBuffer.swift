@@ -92,6 +92,34 @@ public final class PerUserObservationBuffer {
     lock.withLock { _ = questions[uid]?.removeValue(forKey: flow) }
   }
 
+  public func recordAlias(uid: UInt32, recordID: String, targets: [String], refused: Bool) {
+    lock.withLock {
+      guard let index = records.lastIndex(where: { $0.0 == uid && $0.1.id == recordID }) else {
+        return
+      }
+      records[index].1.aliasChain = targets
+      if refused { records[index].1.state = "Refused locally" }
+    }
+  }
+
+  /// Statistics and close reports carry cumulative totals. A late report
+  /// cannot recreate a cleared, evicted or unsubscribed socket.
+  public func report(uid: UInt32, id: String, received: Int, sent: Int, closed: Bool, now: Double) {
+    lock.withLock {
+      guard received >= 0, sent >= 0, clients[uid] != nil,
+        let i = records.lastIndex(where: { $0.0 == uid && $0.1.id == id }),
+        records[i].1.source == "networkExtension"
+      else { return }
+      var row = records[i].1
+      guard row.state == "Connection observed" else { return }
+      row.bytesIn = max(row.bytesIn ?? 0, received)
+      row.bytesOut = max(row.bytesOut ?? 0, sent)
+      if closed { row.state = "Connection closed" }
+      row.lastSeen = max(row.lastSeen, now)
+      records[i].1 = row
+    }
+  }
+
   public func append(_ connection: ObservedConnection, uid: UInt32) {
     lock.lock()
     defer { lock.unlock() }
@@ -101,7 +129,12 @@ public final class PerUserObservationBuffer {
       let index = records.lastIndex(where: { $0.0 == uid && $0.1.id == connection.id })
     {
       var enriched = connection
-      enriched.firstSeen = records[index].1.firstSeen
+      let previous = records[index].1
+      enriched.firstSeen = previous.firstSeen
+      enriched.lastSeen = max(previous.lastSeen, enriched.lastSeen)
+      enriched.bytesIn = previous.bytesIn
+      enriched.bytesOut = previous.bytesOut
+      if previous.state == "Connection closed" { enriched.state = previous.state }
       records[index] = (uid, enriched)
       return
     }

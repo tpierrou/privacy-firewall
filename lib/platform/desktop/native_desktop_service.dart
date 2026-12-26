@@ -42,6 +42,16 @@ class NativeDesktopService {
         'savedMiB': limits.savedMiB,
       });
 
+  Future<void> saveLists(Map<String, Object> options) =>
+      _channel.invokeMethod<void>('saveLists', options);
+  Future<void> setAppBlock(AppBlock rule, {required bool enabled}) =>
+      _channel.invokeMethod<void>('setAppBlock', {
+        'app': rule.app,
+        'destination': rule.destination,
+        'enabled': enabled,
+      });
+  Future<void> checkLists() => _channel.invokeMethod<void>('checkLists');
+
   Future<void> startObservation(String mode) =>
       _channel.invokeMethod<void>('startObservation', {'mode': mode});
   Future<void> enableDNSBlocking({required bool recordActivity}) =>

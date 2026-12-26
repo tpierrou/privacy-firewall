@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../domain/activity/observation_snapshot.dart';
 import 'activity_controller.dart';
+import 'app_blocks.dart';
+import 'blocklist_dialog.dart';
 import 'insight_panels.dart';
 
 enum ProtectionMode {
@@ -94,6 +96,14 @@ class ProtectionPanel extends StatelessWidget {
       children: [
         _controls(context),
         const SizedBox(height: 16),
+        if (snapshot.dnsAvailable && snapshot.extensionBundled) ...[
+          _blocklists(context),
+          if (snapshot.appBlocks.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            AppBlocksPanel(snapshot: snapshot, controller: controller),
+          ],
+          const SizedBox(height: 16),
+        ],
         _modeDetails(),
         const SizedBox(height: 16),
         _advancedOptions(),
@@ -107,7 +117,12 @@ class ProtectionPanel extends StatelessWidget {
     final s = snapshot;
     final stale = controller.readError != null;
     final status = stale ? 'Status unavailable' : s.statusLabel;
-    final canStart = !stale && (!blocking || s.dnsAvailable);
+    final canStart =
+        !stale &&
+        (!blocking || s.dnsAvailable) &&
+        (usesIP ||
+            !s.dnsAvailable ||
+            (s.lists.available && !s.lists.needsReview));
     final detail = switch (mode) {
       ProtectionMode.observeOnly =>
         usesIP
@@ -267,6 +282,69 @@ class ProtectionPanel extends StatelessWidget {
     );
   }
 
+  Widget _blocklists(BuildContext context) {
+    final lists = snapshot.lists;
+    final sources = [
+      if (!lists.custom || lists.pro) 'HaGeZi Pro',
+      if (!lists.custom || lists.adguard) 'AdGuard DNS',
+      if (!lists.custom || lists.analytics) 'Analytics',
+    ];
+    return InsightPanel(
+      padding: 12,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                  leading: const Icon(Icons.rule, color: forest),
+                  title: Text(
+                    lists.available
+                        ? 'Blocklists · ${lists.level}'
+                        : 'Signed blocklists unavailable',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(
+                    !lists.available
+                        ? 'Install a build with verified lists.'
+                        : snapshot.canStop
+                        ? 'Stop to change lists and exceptions.'
+                        : '${sources.isEmpty ? "Personal rules only" : sources.join(" · ")}'
+                              '\n${lists.allow.length} exceptions · ${lists.block.length} personal blocks · ${lists.brokerCount} registry websites',
+                  ),
+                ),
+              ),
+              if (lists.available) ...[
+                IconButton(
+                  tooltip: 'Check for signed list updates',
+                  icon: const Icon(Icons.sync),
+                  onPressed: locked ? null : controller.checkLists,
+                ),
+                OutlinedButton(
+                  onPressed: locked
+                      ? null
+                      : () => showDialog<void>(
+                          context: context,
+                          barrierDismissible: false,
+                          builder: (_) => BlocklistDialog(
+                            lists: lists,
+                            controller: controller,
+                          ),
+                        ),
+                  child: const Text('Manage'),
+                ),
+              ],
+            ],
+          ),
+          if (lists.status.isNotEmpty)
+            Text(lists.status, style: const TextStyle(color: muted)),
+        ],
+      ),
+    );
+  }
+
   Widget _modeDetails() {
     final s = snapshot;
     final recording = mode != ProtectionMode.blockOnly;
@@ -279,7 +357,7 @@ class ProtectionPanel extends StatelessWidget {
             Icons.shield_outlined,
             'Blocking',
             blocking
-                ? 'Five analytics hosts and one test domain. Personal flags only highlight matches.'
+                ? 'Matches to your active rules are blocked. Personal flags only highlight matches.'
                 : 'Privacy Firewall allows traffic and highlights flag matches.',
             'Review rules',
             openRules,
@@ -353,9 +431,15 @@ class ProtectionPanel extends StatelessWidget {
             ),
             const SizedBox(height: 4),
             const Text(
-              'Adds socket connections and visible hostnames. While blocking, it can also stop matching connections on ports 80 and 443.',
+              'Adds per-app connections and transfer volumes. App rules cover visible destinations on any port. DNS list rules also apply to visible names on ports 80 and 443.',
             ),
             const SizedBox(height: 6),
+            if (s.running && !s.blockOnly && s.mode == 'networkExtension')
+              Text(
+                s.socketsActive
+                    ? 'Connection filter is reporting.'
+                    : 'Waiting for the connection filter. DNS alone cannot measure traffic.',
+              ),
             Text(s.installationStatus, style: const TextStyle(color: muted)),
             Wrap(
               spacing: 8,

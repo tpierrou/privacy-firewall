@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Network
 import PrivacyFirewallCore
@@ -6,55 +7,65 @@ import XCTest
 @testable import PrivacyFirewallObserver
 
 final class DNSRelayTests: XCTestCase {
-  func testBlockOnlyRenewsWithoutObservingActivity() {
+  func testBlockOnlyRenewsWithoutObservingActivity() throws {
     let service = ObservationService.shared
     service.dnsStarted()
     defer { service.dnsStopped() }
     let buffer = PerUserObservationBuffer()
-    let client = ClientEndpoint(uid: 501, buffer: buffer)
-    client.renewBlockingLease { ready, failures in
+    let signer = Curve25519.Signing.PrivateKey()
+    let client = ClientEndpoint(
+      uid: 501, buffer: buffer, publicKey: signer.publicKey.rawRepresentation)
+    client.renewBlockingLease { ready, _, _ in XCTAssertFalse(ready) }
+    let body = Data("PF1 1\n3 blocked.example\n".utf8)
+    let signed = try signer.signature(for: body) + body
+    client.configurePolicy(try JSONEncoder().encode(ListSettings()), signedIndex: signed) {
+      XCTAssertTrue($0)
+    }
+    client.renewBlockingLease { ready, failures, _ in
       XCTAssertTrue(ready)
       XCTAssertEqual(failures, 0)
     }
-    XCTAssertTrue(service.blockingPermitted)
-    XCTAssertTrue(service.permitsBlocking(for: 501))
-    XCTAssertFalse(service.permitsBlocking(for: 502))
+    XCTAssertNotNil(service.blockingPolicy())
+    XCTAssertNotNil(service.blockingPolicy(for: 501))
+    XCTAssertNil(service.blockingPolicy(for: 502))
     XCTAssertFalse(buffer.hasSubscriber(uid: 501))
     client.readDNSBlockingSnapshot { XCTAssertNotNil($0) }
     XCTAssertTrue(buffer.hasSubscriber(uid: 501))
-    client.renewBlockingLease { ready, _ in XCTAssertTrue(ready) }
+    client.renewBlockingLease { ready, _, _ in XCTAssertTrue(ready) }
     XCTAssertFalse(buffer.hasSubscriber(uid: 501))
     client.close()
-    XCTAssertFalse(service.blockingPermitted)
-    client.renewBlockingLease { ready, _ in XCTAssertFalse(ready) }
+    XCTAssertNil(service.blockingPolicy())
+    client.renewBlockingLease { ready, _, _ in XCTAssertFalse(ready) }
   }
 
   func testObservingDNSDoesNotGrantABlockingLease() {
     let service = ObservationService()
     let client = UUID()
+    service.configure(client, policy: DomainPolicy())
     service.dnsStarted()
     XCTAssertTrue(service.renew(client, uid: 501, blocking: false))
-    XCTAssertFalse(service.blockingPermitted)
+    XCTAssertNil(service.blockingPolicy())
     XCTAssertTrue(service.renew(client, uid: 501, blocking: true))
-    XCTAssertTrue(service.blockingPermitted)
+    XCTAssertNotNil(service.blockingPolicy())
     XCTAssertTrue(service.renew(client, uid: 501, blocking: false))
-    XCTAssertFalse(service.blockingPermitted)
+    XCTAssertNil(service.blockingPolicy())
     service.dnsStopped()
   }
 
   func testBlockingRenewsBeyondTwoMinutesAndStopsWithoutHeartbeat() {
     let service = ObservationService()
     let client = UUID()
+    service.configure(client, policy: DomainPolicy())
     let start = DispatchTime.now()
     service.dnsStarted()
     for seconds in stride(from: 0, through: 180, by: 3) {
       let now = start + .seconds(seconds)
       XCTAssertTrue(service.renew(client, uid: 501, blocking: true, now: now))
-      XCTAssertTrue(service.permitsBlocking(at: now))
+      XCTAssertNotNil(service.blockingPolicy(at: now))
     }
-    XCTAssertFalse(service.permitsBlocking(at: start + .seconds(189)))
+    XCTAssertNil(service.blockingPolicy(at: start + .seconds(189)))
     XCTAssertTrue(service.renew(client, uid: 501, blocking: false, now: start + .seconds(190)))
-    XCTAssertFalse(service.permitsBlocking(at: start + .seconds(190)))
+    XCTAssertNil(service.blockingPolicy(at: start + .seconds(190)))
   }
 
   func testClearRequestUsesTheUIDBoundToTheClient() {

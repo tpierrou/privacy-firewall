@@ -10,9 +10,13 @@ public struct ObservedConnection: Codable, Equatable, Sendable {
   public let remotePort: Int
   public let hostname: String?
   public let hostnameSource: String?
+  public var aliasChain: [String]?
   public let possibleDNSHostname: String?
   public let transport: String
-  public let state: String
+  public var bytesIn: Int?
+  public var bytesOut: Int?
+  public var appBlockMatch: Bool?
+  public var state: String
   public var firstSeen: Double
   public var lastSeen: Double
   public var flags: [FlagRule]
@@ -55,6 +59,15 @@ public struct ObservationHistory {
   public private(set) var evictedRecords = 0
   private var records: [String: ObservedConnection] = [:]
 
+  private var policy = DomainPolicy()
+  private var registry = BrokerRegistry()
+
+  mutating func configure(policy: DomainPolicy, registry: BrokerRegistry, rules: [FlagRule]) {
+    self.policy = policy
+    self.registry = registry
+    reclassify(rules: rules)
+  }
+
   private var classifiedRules: [FlagRule] = []
 
   public init(capacity: Int = Self.defaultCapacity, retention: TimeInterval = 6 * 60 * 60) {
@@ -74,6 +87,7 @@ public struct ObservationHistory {
       let previous = records[connection.id]
       connection.firstSeen = previous?.firstSeen ?? connection.firstSeen
       if let previous, previous.source == connection.source,
+        previous.state == connection.state, previous.aliasChain == connection.aliasChain,
         previous.hostname == connection.hostname, previous.remoteAddress == connection.remoteAddress
       {
         connection.flags = previous.flags
@@ -111,11 +125,22 @@ public struct ObservationHistory {
   }
 
   private func matchingRules(for connection: ObservedConnection) -> [FlagRule] {
-    classifiedRules.filter {
+    var matches = classifiedRules.filter {
       $0.matches(
         hostname: connection.hostname,
         ipAddress: connection.source == "dnsProxy" ? "" : connection.remoteAddress)
     }
+    if let host = connection.hostname {
+      if let broker = registry.evidence(for: host) { matches.append(broker) }
+      let target = policy.blockedAlias(for: host, targets: connection.aliasChain ?? [])
+      if let flag = policy.evidence(for: target ?? host) { matches.append(flag) }
+      if let target, DNSBlockingPolicy.domains.contains(target) {
+        matches += classifiedRules.filter {
+          $0.origin == "providerDocumentation" && $0.pattern == target
+        }
+      }
+    }
+    return matches
   }
 
   public mutating func prune(now: Double) {
@@ -131,8 +156,11 @@ public struct ObservationHistory {
 }
 
 @objc public protocol ObservationXPC {
+  func configurePolicy(
+    _ settings: Data, signedIndex: Data, withReply reply: @escaping (Bool) -> Void)
+  func updateAppBlocks(_ data: Data, withReply reply: @escaping (Bool) -> Void)
   func clearHistory(withReply reply: @escaping (Bool) -> Void)
-  func renewBlockingLease(withReply reply: @escaping (Bool, Int) -> Void)
+  func renewBlockingLease(withReply reply: @escaping (Bool, Int, Bool) -> Void)
   func readDNSBlockingSnapshot(withReply reply: @escaping (Data?) -> Void)
   func readSnapshot(withReply reply: @escaping (Data?) -> Void)
 }
@@ -140,6 +168,7 @@ public struct ObservationHistory {
 public struct ObserverBatch: Codable {
   public var dnsRelayFailures: Int?
   public var dnsReady: Bool?
+  public var socketsActive: Bool?
   public let schemaVersion: Int
   public let connections: [ObservedConnection]
   public let evictedRecords: Int

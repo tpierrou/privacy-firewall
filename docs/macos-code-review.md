@@ -11,7 +11,7 @@ Suppose Chrome asks for `www.google-analytics.com` while ordinary observation is
 
 ## First design finding
 
-DNS blocking uses an explicit set of six hostnames. Adding a dashboard flag leaves the block list unchanged. Review this boundary when changing either catalog. [DNSMessage.swift](../native/macos/PrivacyFirewallCore/Sources/PrivacyFirewallCore/DNSMessage.swift)
+Review [domain precedence](../native/macos/PrivacyFirewallCore/Sources/PrivacyFirewallCore/DomainPolicy.swift), [alias correlation](../native/macos/PrivacyFirewallCore/Sources/PrivacyFirewallCore/DNSAliases.swift) and [signed updates](../native/macos/PrivacyFirewallCore/Sources/PrivacyFirewallCore/ListStore.swift). Adding a dashboard flag leaves the block list unchanged. Review this boundary when changing either catalog. [DNSMessage.swift](../native/macos/PrivacyFirewallCore/Sources/PrivacyFirewallCore/DNSMessage.swift)
 
 ## Second pass
 

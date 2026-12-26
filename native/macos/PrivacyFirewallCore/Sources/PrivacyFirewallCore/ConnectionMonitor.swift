@@ -1,6 +1,9 @@
 import Foundation
 
-public final class ConnectionMonitor {
+/// The main actor owns the timer and session transitions. The worker queue
+/// owns ObserverClient and pendingPoll. All other mutable state, including
+/// the archive and policy, is confined to stateQueue after initialization.
+public final class ConnectionMonitor: @unchecked Sendable {
   private let stateQueue = DispatchQueue(label: "privacy-firewall.observation-state")
   private let worker = DispatchQueue(label: "privacy-firewall.observation-sampling", qos: .utility)
   private let observer = ObserverClient()
@@ -9,14 +12,29 @@ public final class ConnectionMonitor {
   private var archive: FlaggedActivityStore?
   private var archiveWarning: String?
   private var nextArchivePrune: Double = 0
-  private let samplerSession = UUID()
+  private var ipWindow = IPSampleWindow()
   private let preferences: UserDefaults
-  private var timer: DispatchSourceTimer?
+  @MainActor private var timer: DispatchSourceTimer?
   private var history: ObservationHistory
   private var archiveLimits: FlaggedActivityStore.Limits
   private static let recentMinutesRange = 30...1440
   private static let limitsKey = "privacyFirewall.activityRecordLimits.v1"
   private var rules: [FlagRule]
+  private var policy = DomainPolicy()
+  private var registry = BrokerRegistry()
+  private var lists: ListStore?
+  private var traffic = TrafficHistory()
+  private var socketsActive = false
+  private let appBlocksKey = "privacyFirewall.appBlocks.v1"
+  private var appBlocks = AppBlocks()
+  private var appBlocksWarning: String?
+  private var pendingAppBlocks = false
+  private var listStatus = ""
+  private var needsRuleReview = false
+  public var hasVerifiedLists: Bool { stateQueue.sync { lists != nil && !needsRuleReview } }
+  var sessionListVersion: Int? { stateQueue.sync { policy.index?.version } }
+  private let settingsKey = "privacyFirewall.listSettings.v1"
+  private let registryKey = "privacyFirewall.brokerSites.v1"
   private var relayFailures = 0
   public var dnsRelayFailures: Int { stateQueue.sync { relayFailures } }
   private var dnsReady = false
@@ -51,6 +69,43 @@ public final class ConnectionMonitor {
       mebibytes: load(
         "savedMiB", default: defaults.mebibytes, range: FlaggedActivityStore.Limits.mebibytesRange))
     rules = try StarterFlagCatalog.rules()
+    if let directory = archiveURL?.deletingLastPathComponent(),
+      let resources = Bundle.main.resourceURL
+    {
+      lists = try? ListStore(
+        resources: resources.appendingPathComponent("Blocklists"),
+        directory: directory.appendingPathComponent("Blocklists"))
+    }
+    if let data = preferences.data(forKey: appBlocksKey) {
+      if let loaded = try? AppBlocks(data: data) {
+        appBlocks = loaded
+      } else {
+        appBlocksWarning =
+          "Saved app blocks could not be read. App-specific blocking is unavailable."
+      }
+    }
+    var settings = ListSettings()
+    if preferences.object(forKey: settingsKey) != nil {
+      do {
+        guard let data = preferences.data(forKey: settingsKey), data.count <= 512_000 else {
+          throw ListError.invalidSettings
+        }
+        settings = try JSONDecoder().decode(ListSettings.self, from: data).validated()
+      } catch {
+        needsRuleReview = true
+        settings.custom = true
+        settings.pro = false
+        settings.analytics = false
+        settings.adguard = false
+      }
+    }
+    policy = DomainPolicy(index: lists?.current, settings: settings)
+    if let names = preferences.dictionary(forKey: registryKey) as? [String: String],
+      names.count <= 10000
+    {
+      registry = BrokerRegistry(names: names)
+    }
+    history.configure(policy: policy, registry: registry, rules: rules)
     if let stored = preferences.data(forKey: preferencesKey) {
       do {
         guard stored.count <= 1_000_000 else { throw FlagRule.FlagError.invalidRule }
@@ -66,6 +121,73 @@ public final class ConnectionMonitor {
     }
   }
 
+  public func setAppBlock(app: String, destination: String, enabled: Bool) throws {
+    let rule = try AppBlock(app: app, destination: destination)
+    try stateQueue.sync {
+      guard appBlocksWarning == nil else { throw ListError.invalidSettings }
+      var updated = appBlocks.rules.filter { $0 != rule }
+      if enabled {
+        guard policy.decision(rule.destination) != .allow else { throw ListError.invalidSettings }
+        updated.append(rule)
+      }
+      let validated = try AppBlocks(updated)
+      preferences.set(try JSONEncoder().encode(updated), forKey: appBlocksKey)
+      appBlocks = validated
+      pendingAppBlocks = running && mode == "networkExtension"
+    }
+  }
+
+  public func saveLists(_ data: Data, brokers: BrokerRegistry?) throws {
+    let settings = try JSONDecoder().decode(ListSettings.self, from: data).validated()
+    try stateQueue.sync {
+      guard !running else { throw ListError.invalidSettings }
+      preferences.set(try JSONEncoder().encode(settings), forKey: settingsKey)
+      if let brokers {
+        registry = brokers
+        preferences.set(brokers.names, forKey: registryKey)
+      }
+      needsRuleReview = false
+      listStatus = ""
+      policy = DomainPolicy(index: lists?.current, settings: settings)
+      history.configure(policy: policy, registry: registry, rules: rules)
+    }
+  }
+
+  public func installLists(_ data: Data) throws {
+    guard let key = stateQueue.sync(execute: { lists?.key }) else { throw ListError.invalidList }
+    let next = try DomainIndex(signed: data, key: key)
+    try stateQueue.sync {
+      let changed = try lists?.installVerified(next) == true
+      listStatus = changed ? "Verified update installed." : "No newer signed update."
+      if running && changed { listStatus += " Applies after stopping." }
+      if !running { refreshIndex() }
+    }
+  }
+
+  public func setListStatus(_ message: String) {
+    stateQueue.sync { listStatus = message }
+  }
+
+  func rollBackLists(failedVersion: Int) {
+    stateQueue.sync {
+      guard !running, let store = lists, store.current.version == failedVersion,
+        store.current.version > store.bundled.version
+      else { return }
+      do {
+        try lists?.rollBack()
+        refreshIndex()
+        listStatus = "Previous lists restored after a DNS health failure."
+      } catch { listStatus = "List rollback failed. Keep protection stopped." }
+    }
+  }
+
+  private func refreshIndex() {
+    guard policy.index?.version != lists?.current.version else { return }
+    policy = DomainPolicy(index: lists?.current, settings: policy.settings)
+    history.configure(policy: policy, registry: registry, rules: rules)
+  }
+
+  @MainActor
   public func start(mode requestedMode: String, session: DNSProxySession.Mode = .observeOnly) throws
   {
     guard
@@ -83,10 +205,11 @@ public final class ConnectionMonitor {
       lastError = nil
       lastSampleAt = nil
     }
+    let sessionPolicy = stateQueue.sync { policy }
     let timer = DispatchSource.makeTimerSource(queue: worker)
     timer.schedule(deadline: .now(), repeating: .seconds(3))
     timer.setEventHandler { [weak self] in
-      self?.sample(mode: requestedMode, session: session, token: token)
+      self?.sample(mode: requestedMode, session: session, policy: sessionPolicy, token: token)
     }
     self.timer = timer
     timer.resume()
@@ -95,20 +218,29 @@ public final class ConnectionMonitor {
   public var activeMode: String? { stateQueue.sync { running ? mode : nil } }
   public var dnsResponding: Bool { stateQueue.sync { dnsReady && lastError == nil } }
 
+  @MainActor
   public func stop() {
     timer?.cancel()
     timer = nil
     stateQueue.sync {
       dnsReady = false
+      socketsActive = false
+      pendingAppBlocks = false
+      traffic.endSession()
+      ipWindow = IPSampleWindow()
       running = false
+      refreshIndex()
       generation = UUID()
     }
-    worker.async { [observer] in observer.close() }
+    worker.async { self.observer.close() }
   }
 
   private func clearLocalHistory() -> Bool {
     stateQueue.sync {
       history = ObservationHistory(capacity: history.capacity, retention: history.retention)
+      history.configure(policy: policy, registry: registry, rules: rules)
+      traffic = TrafficHistory()
+      ipWindow = IPSampleWindow()
       observerEvictions = 0
       earliestRetained = Date().timeIntervalSince1970
       do {
@@ -178,13 +310,29 @@ public final class ConnectionMonitor {
       let data = try JSONEncoder().encode(Array(connections))
       let catalogData = try JSONEncoder().encode(rules)
       return [
+        "lists": [
+          "version": policy.index?.version ?? 0,
+          "proCount": policy.index?.proCount ?? 0,
+          "adguardCount": policy.index?.adGuardCount ?? 0,
+          "brokerCount": registry.names.count,
+          "needsReview": needsRuleReview,
+          "status": needsRuleReview
+            ? "Saved rules were unreadable. Open Manage and save your rules before starting."
+            : listStatus,
+          "settings": try JSONSerialization.jsonObject(with: JSONEncoder().encode(policy.settings)),
+        ] as [String: Any],
+        "traffic": traffic.snapshot(now: now, retention: history.retention),
+        "appBlocks": appBlocks.rules.map { ["app": $0.app, "destination": $0.destination] },
+        "appBlocksPending": pendingAppBlocks,
+        "socketsActive": socketsActive,
         "archiveAvailable": archiveURL != nil,
         "archiveCapacity": archiveLimits.capacity,
         "archiveDays": archiveLimits.days,
         "archiveMiB": archiveLimits.mebibytes,
         "dnsReady": dnsReady,
         "schemaVersion": 1, "running": running, "mode": mode,
-        "lastError": (lastError ?? ruleWarning ?? archiveWarning) as Any? ?? NSNull(),
+        "lastError": (lastError ?? appBlocksWarning ?? ruleWarning ?? archiveWarning) as Any?
+          ?? NSNull(),
         "lastSampleAt": lastSampleAt as Any? ?? NSNull(),
         "connections": try JSONSerialization.jsonObject(with: data),
         "rules": try JSONSerialization.jsonObject(with: catalogData),
@@ -216,6 +364,7 @@ public final class ConnectionMonitor {
         try openArchive()?.applyLimits(updated, now: now)
       }
       archiveLimits = updated
+      _ = traffic.snapshot(now: now, retention: Double(recentMinutes) * 60)
       history.applyLimits(capacity: recent, retention: Double(recentMinutes) * 60, now: now)
       preferences.set(
         [
@@ -232,12 +381,15 @@ public final class ConnectionMonitor {
     preferences.set(data, forKey: preferencesKey)
   }
 
-  private func sample(mode: String, session: DNSProxySession.Mode, token: UUID) {
+  private func sample(
+    mode: String, session: DNSProxySession.Mode, policy: DomainPolicy, token: UUID
+  ) {
     guard stateQueue.sync(execute: { running && generation == token }) else { return }
     if mode == "networkExtension" {
       guard pendingPoll != token else { return }
       pendingPoll = token
-      observer.fetch(mode: session) { [weak self] batch in
+      let blocks = stateQueue.sync { appBlocks.rules }
+      observer.fetch(mode: session, policy: policy, appBlocks: blocks) { [weak self] batch in
         guard let self else { return }
         self.worker.async {
           guard self.pendingPoll == token else { return }
@@ -246,16 +398,14 @@ public final class ConnectionMonitor {
           self.accept(
             batch?.connections, recording: session != .blockOnly,
             evictions: batch?.evictedRecords ?? 0, token: token,
+            confirmedBlocks: batch == nil ? nil : blocks,
+            socketsActive: batch?.socketsActive == true,
             dnsReady: batch?.dnsReady == true, relayFailures: batch?.dnsRelayFailures ?? 0)
         }
       }
     } else {
       do {
-        let rows = try NettopSampler.sample().map { row in
-          var row = row
-          row.id = "\(samplerSession):\(row.id)"
-          return row
-        }
+        let rows = try NettopSampler.sample()
         accept(rows, evictions: 0, token: token)
       } catch {
         accept(nil, evictions: 0, token: token)
@@ -265,6 +415,7 @@ public final class ConnectionMonitor {
 
   private func accept(
     _ connections: [ObservedConnection]?, recording: Bool = true, evictions: Int, token: UUID,
+    confirmedBlocks: [AppBlock]? = nil, socketsActive: Bool = false,
     dnsReady: Bool = false,
     relayFailures: Int = 0
   ) {
@@ -272,6 +423,8 @@ public final class ConnectionMonitor {
       guard let self, self.running, self.generation == token else { return }
       self.relayFailures = relayFailures
       self.dnsReady = dnsReady
+      self.socketsActive = socketsActive
+      if confirmedBlocks == self.appBlocks.rules { self.pendingAppBlocks = false }
       guard let connections else {
         self.lastError =
           self.mode == "networkExtension"
@@ -285,8 +438,11 @@ public final class ConnectionMonitor {
       let now = Date().timeIntervalSince1970
       self.lastSampleAt = now
       self.observerEvictions = evictions
-      let updated = self.history.ingest(
-        connections.filter { $0.lastSeen >= self.earliestRetained }, rules: self.rules, now: now)
+      let fresh = connections.filter { $0.lastSeen >= self.earliestRetained }
+      if !connections.isEmpty && fresh.isEmpty { return }
+      let retained = self.mode == "nettopSnapshot" ? self.ipWindow.measure(fresh) : fresh
+      self.traffic.ingest(retained, now: now)
+      let updated = self.history.ingest(retained, rules: self.rules, now: now)
       self.archiveRecords(updated, now: now)
     }
   }

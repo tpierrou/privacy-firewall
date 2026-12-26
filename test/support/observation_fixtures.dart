@@ -17,6 +17,21 @@ Map<String, Object?> observationFixture({
   'capacity': 30000,
   'installationStatus': 'Test fixture: no observer',
   'extensionBundled': false,
+  'lists': {
+    'version': 1,
+    'proCount': 3,
+    'adguardCount': 2,
+    'brokerCount': 0,
+    'status': '',
+    'settings': {
+      'custom': false,
+      'adguard': true,
+      'pro': true,
+      'analytics': true,
+      'allow': [],
+      'block': [],
+    },
+  },
 };
 
 Map<String, Object?> flagFixture() => {
