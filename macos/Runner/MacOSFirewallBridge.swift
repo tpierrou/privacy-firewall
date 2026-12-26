@@ -26,7 +26,10 @@ final class MacOSFirewallBridge {
     monitor = try? ConnectionMonitor(archiveURL: archiveURL)
     dnsSession = monitor.map { DNSProxySession(monitor: $0) }
     channel = FlutterMethodChannel(name: "com.privacyfirewall/desktop", binaryMessenger: messenger)
-    if dnsAvailable { Task { await dnsSession?.recover() } }
+    if dnsAvailable {
+      installation.readFilterConfiguration()
+      Task { await dnsSession?.recover() }
+    }
     if dnsAvailable {
       Task { [weak self] in
         while let active = self?.dnsAvailable, active {
@@ -288,6 +291,7 @@ final class MacOSFirewallBridge {
         }
         snapshot["onlineListUpdates"] = self.updateURL != nil
         snapshot["installationStatus"] = self.installation.status
+        snapshot["filterConfigured"] = self.installation.filterConfigured
         snapshot["extensionBundled"] = self.hasBundledSystemExtension
         snapshot["dnsAvailable"] = self.dnsAvailable
         snapshot["dnsNeedsCleanup"] = self.dnsSession?.needsCleanup ?? false

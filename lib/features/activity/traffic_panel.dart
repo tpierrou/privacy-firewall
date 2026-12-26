@@ -32,7 +32,7 @@ class TrafficPanel extends StatelessWidget {
             Text(
               archived
                   ? 'No saved connections have byte reports.'
-                  : 'No byte reports yet. Enable the connection filter in Protection → Advanced options, or use Live IP snapshots. DNS lookups alone cannot measure transfers.',
+                  : 'No transfer data yet. Use Protection → Connection filter to measure traffic.',
             )
           else ...[
             Wrap(
@@ -51,7 +51,7 @@ class TrafficPanel extends StatelessWidget {
             ),
             const SizedBox(height: 6),
             Text(
-              'Socket totals for ${total.reports} of ${summary.sockets} retained connections. DNS lookups are excluded.',
+              'Measured ${total.reports} of ${summary.sockets} connections. DNS lookups excluded.',
               style: const TextStyle(color: muted),
             ),
           ],
@@ -62,7 +62,7 @@ class TrafficPanel extends StatelessWidget {
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
             const Text(
-              'All apps · New bytes by report time · Empty intervals may lack samples.',
+              'All apps · Hover over a bar for details.',
               style: TextStyle(color: muted),
             ),
             _Chart(

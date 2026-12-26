@@ -173,6 +173,7 @@ class ObservationSnapshot {
     this.appBlocks = const [],
     this.appBlocksPending = false,
     this.socketsActive = false,
+    this.filterConfigured,
     this.archiveDays = defaultArchiveDays,
     this.archiveMiB = defaultArchiveMiB,
     this.archiveCapacity = defaultArchiveCapacity,
@@ -253,6 +254,7 @@ class ObservationSnapshot {
       ],
       appBlocksPending: map['appBlocksPending'] == true,
       socketsActive: map['socketsActive'] == true,
+      filterConfigured: map['filterConfigured'] as bool?,
       rules: rules.map(EndpointFlag.fromMap).toList(growable: false),
       catalogVersion: _string(map, 'catalogVersion'),
       evictedRecords: _int(map, 'evictedRecords'),
@@ -289,6 +291,7 @@ class ObservationSnapshot {
   final List<TrafficMinute> traffic;
   final List<AppBlock> appBlocks;
   final bool appBlocksPending, socketsActive;
+  final bool? filterConfigured;
   final int archiveCapacity, archiveDays, archiveMiB;
   final bool archiveAvailable;
   final bool running,

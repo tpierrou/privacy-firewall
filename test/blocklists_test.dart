@@ -63,14 +63,16 @@ void main() {
       await tap('Manage');
       await tap('Custom');
       await tap('HaGeZi Pro');
+      await tap('My rules');
       await tester.enterText(find.byType(TextField).first, 'SAFE.Example.');
       await tester.enterText(find.byType(TextField).last, 'sub.safe.example');
       await tap('Save rules');
       expect(find.textContaining('conflicting rule'), findsOneWidget);
       expect(saves, isEmpty);
       await tester.enterText(find.byType(TextField).last, 'ads.example');
+      await tap('Data brokers');
       await tap('Leave unchanged');
-      await tap('Import or refresh on save');
+      await tap('Import registry');
       await tap('Save rules');
       expect(saves.single['registry'], 'download');
       expect(settings, {

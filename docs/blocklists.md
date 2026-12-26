@@ -4,11 +4,11 @@
 
 With protection stopped, open **Protection → Blocklists → Manage**. **Strict** enables HaGeZi Pro, the supported AdGuard DNS rules and five documented analytics hosts. **Custom** lets you toggle those three sources independently. The selected profile does not start blocking. Start in **Observe only** to review matches first.
 
-- Add one domain per line to **Always allow** or **Always block in blocking modes**. Both profiles keep personal rules. Use ASCII or Punycode hostnames without schemes, paths, wildcards or IPs. The limit is 1,000 personal rules total.
+- Open **My rules**. Add one domain per line to **Always allow** or **Block in blocking modes**, then choose **Save rules**. Both profiles keep personal rules. Use ASCII or Punycode hostnames without schemes, paths, wildcards or IPs. The limit is 1,000 personal rules total.
 - A personal allow covers the name and its subdomains, including an allowed query that resolves through an otherwise blocked alias. A child allow can override a parent block. Remove any block fully covered by an allow before saving.
 - Personal blocks take precedence over source exceptions. The test host `blocked.privacy-firewall.test` remains available in both profiles. The five analytics rules match exact hosts. AdGuard exceptions apply only to AdGuard. HaGeZi can still block the same name. Personal flags and documented analytics evidence remain visible independently of blocking settings.
 - DNS matches use whole labels. If a forwarded answer contains a CNAME chain from the original question to a blocked target, blocking modes can refuse that answer. The resolver has already received the question. The parser ignores unrelated records, stale replies and unsupported encodings. It follows at most 16 aliases and tracks up to 128 outstanding questions per flow for 15 seconds. Cached answers, private resolvers, encrypted DNS, first-party ads and shared domains limit coverage.
-- The [California Data Broker Registry](https://cppa.ca.gov/data_broker_registry/) is optional in either profile. Select **Import or refresh on save** and save. This contacts the registry directly and reveals your IP to the site. Only business names and unambiguous exact primary website hosts are kept in local preferences. A website match alone cannot demonstrate tracking or a sale of data. It never causes a block on its own. Removing the registry stops future matches. Saved history can still contain earlier findings until expiry or **Clear activity history**.
+- The [California Data Broker Registry](https://cppa.ca.gov/data_broker_registry/) is optional in either profile. Open **Data brokers**, choose **Import registry** or **Refresh registry**, then select **Save rules**. This contacts the registry directly and reveals your IP to the site. Only business names and unambiguous exact primary website hosts are kept in local preferences. A website match alone cannot demonstrate tracking or a sale of data. It never causes a block on its own. Removing the registry stops future matches. Saved history can still contain earlier findings until expiry or **Clear activity history**.
 
 ## Test on a signed installation
 
@@ -49,7 +49,7 @@ cmp build/blocklists/rules.txt build/reproduced/rules.txt
 
 ## Updates and recovery
 
-By default there is no hosted feed. To test offline, copy a newer signed `rules.pfl` to `~/Library/Application Support/PrivacyFirewall/Blocklists/incoming.pfl`, then use **Check for signed list updates** while stopped. Leave private keys and source files out of this folder.
+By default there is no hosted feed. To test offline, copy a newer signed `rules.pfl` to `~/Library/Application Support/PrivacyFirewall/Blocklists/incoming.pfl`, then use **Protection → Advanced options → Check for list updates** while stopped. Leave private keys and source files out of this folder.
 
 For online releases, set `PF_LIST_UPDATE_URL` to a public HTTPS file URL before packaging. Host the signed file and provide corresponding sources, notices and licenses for every release at an accessible location. The app checks at launch and every 24 hours while running. The server sees ordinary request metadata such as the IP address. No activity records, domains or rule selections accompany the request.
 

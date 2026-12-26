@@ -46,7 +46,7 @@ class ActivityController extends ChangeNotifier {
     } catch (_) {
       if (!_disposed && generation == _generation) {
         readError =
-            'Could not read the native collector. Existing records may be stale; no zero-activity claim is made.';
+            'Couldn’t refresh activity. Displayed records may be out of date.';
       }
     } finally {
       _refreshing = false;
@@ -63,6 +63,8 @@ class ActivityController extends ChangeNotifier {
       refreshArchive();
     } else {
       _archiveRequest++;
+      archivedRecords = const [];
+      archiveError = null;
       loadingArchive = false;
       notifyListeners();
     }
@@ -141,7 +143,7 @@ class ActivityController extends ChangeNotifier {
     } catch (_) {
       if (!_disposed) {
         message =
-            'The operation failed. Check the domain/IP input or signed observer setup.';
+            'Couldn’t complete that action. Check your settings and try again.';
       }
     } finally {
       busy = false;

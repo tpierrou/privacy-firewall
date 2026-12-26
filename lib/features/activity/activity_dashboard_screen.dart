@@ -7,19 +7,60 @@ import 'advanced_settings_dialog.dart';
 import 'insight_panels.dart';
 import 'protection_panel.dart';
 import 'record_details.dart';
+import 'flag_dialog.dart';
 import 'app_blocks.dart';
 import 'traffic_panel.dart';
 import '../../domain/activity/traffic.dart';
 
-class ActivityDashboardScreen extends StatefulWidget {
+class ActivityDashboardScreen extends StatelessWidget {
   const ActivityDashboardScreen({
     super.key,
     this.service = const NativeDesktopService(),
   });
   final NativeDesktopService service;
   @override
-  State<ActivityDashboardScreen> createState() =>
-      _ActivityDashboardScreenState();
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Theme(
+      data: theme.copyWith(
+        scaffoldBackgroundColor: const Color(0xfff4f6f3),
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            backgroundColor: forest,
+            foregroundColor: Colors.white,
+            minimumSize: const Size(40, 40),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(9),
+            ),
+          ),
+        ),
+        outlinedButtonTheme: OutlinedButtonThemeData(
+          style: OutlinedButton.styleFrom(
+            foregroundColor: forest,
+            minimumSize: const Size(40, 40),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(9),
+            ),
+          ),
+        ),
+        inputDecorationTheme: InputDecorationTheme(
+          isDense: true,
+          filled: true,
+          fillColor: Colors.white,
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(9)),
+        ),
+      ),
+      child: _Dashboard(service: service),
+    );
+  }
+}
+
+class _Dashboard extends StatefulWidget {
+  const _Dashboard({required this.service});
+  final NativeDesktopService service;
+
+  @override
+  State<_Dashboard> createState() => _DashboardState();
 }
 
 enum _Page {
@@ -35,23 +76,20 @@ enum _Page {
   final IconData icon;
 }
 
-class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
-    with WidgetsBindingObserver {
+class _DashboardState extends State<_Dashboard> with WidgetsBindingObserver {
   late final ActivityController _controller;
   final _search = TextEditingController();
-  final _pattern = TextEditingController();
-  final _name = TextEditingController();
+  final _destinationSearch = TextEditingController();
+  _Page? _returnPage;
   _Page _page = _Page.protection;
-  bool _byService = true;
+  bool _byService = false;
   bool _byVolume = false;
   String? _category;
-  String _flagCategory = 'User-defined';
   ProtectionMode _selection = ProtectionMode.observeOnly;
   bool _ipOnly = false;
   int _shown = 60;
   RecordFilter _filter = RecordFilter.all;
   int _activityVisit = 0;
-  int _flagVisit = 0;
   ({String app, String host})? _pair;
   String? _scopeLabel;
   bool Function(ObservedConnection)? _scope;
@@ -79,17 +117,33 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
     WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
     _search.dispose();
-    _pattern.dispose();
-    _name.dispose();
+    _destinationSearch.dispose();
     super.dispose();
+  }
+
+  void _navigate(_Page page) {
+    if (page == _Page.activity) {
+      _explore(RecordFilter.all, direct: true);
+      return;
+    }
+    setState(() {
+      _returnPage = null;
+      _page = page;
+    });
   }
 
   void _explore(
     RecordFilter filter, {
     String? label,
+    bool direct = false,
     bool Function(ObservedConnection)? where,
   }) {
     setState(() {
+      if (direct) {
+        _returnPage = null;
+      } else if (_page != _Page.activity) {
+        _returnPage = _page;
+      }
       _page = _Page.activity;
       _filter = filter;
       _activityVisit++;
@@ -107,92 +161,61 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
     builder: (context, _) {
       final s = _controller.snapshot;
       final wide = MediaQuery.sizeOf(context).width >= 900;
-      final theme = Theme.of(context);
-      return Theme(
-        data: theme.copyWith(
-          scaffoldBackgroundColor: const Color(0xfff4f6f3),
-          filledButtonTheme: FilledButtonThemeData(
-            style: FilledButton.styleFrom(
-              backgroundColor: forest,
-              foregroundColor: Colors.white,
-              minimumSize: const Size(40, 40),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(9),
-              ),
-            ),
-          ),
-          outlinedButtonTheme: OutlinedButtonThemeData(
-            style: OutlinedButton.styleFrom(
-              foregroundColor: forest,
-              minimumSize: const Size(40, 40),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(9),
-              ),
-            ),
-          ),
-          inputDecorationTheme: InputDecorationTheme(
-            isDense: true,
-            filled: true,
-            fillColor: Colors.white,
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(9)),
-          ),
-        ),
-        child: Scaffold(
-          body: Row(
-            children: [
-              if (wide) _sidebar(),
-              Expanded(
-                child: Column(
-                  children: [
-                    _toolbar(s),
-                    if (_controller.readError ??
-                            _controller.message ??
-                            s?.lastError ??
-                            s?.dnsNotice
-                        case final error?)
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(10),
-                        color: const Color(0xffffebce),
-                        child: Text(error),
-                      ),
-                    Expanded(
-                      child: s == null
-                          ? Center(
-                              child: Text(
-                                _controller.readError == null
-                                    ? 'Reading local observation status…'
-                                    : 'Local data unavailable',
-                              ),
-                            )
-                          : _content(s),
+      return Scaffold(
+        body: Row(
+          children: [
+            if (wide) _sidebar(),
+            Expanded(
+              child: Column(
+                children: [
+                  _toolbar(s),
+                  if (_controller.readError ??
+                          _controller.message ??
+                          s?.lastError ??
+                          s?.dnsNotice
+                      case final error?)
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      color: const Color(0xffffebce),
+                      child: Semantics(liveRegion: true, child: Text(error)),
                     ),
-                  ],
-                ),
+                  Expanded(
+                    child: s == null
+                        ? Center(
+                            child: Text(
+                              _controller.readError == null
+                                  ? 'Reading local observation status…'
+                                  : 'Local data unavailable',
+                            ),
+                          )
+                        : _content(s),
+                  ),
+                ],
               ),
-            ],
-          ),
-          bottomNavigationBar: wide
-              ? null
-              : NavigationBar(
-                  height: 66,
-                  selectedIndex: _page.index,
-                  onDestinationSelected: (index) =>
-                      setState(() => _page = _Page.values[index]),
-                  destinations: [
-                    for (final p in _Page.values)
-                      NavigationDestination(
-                        icon: Icon(p.icon),
-                        label: switch (p) {
-                          _Page.services => 'Hosts',
-                          _Page.flags => 'Flags',
-                          _Page.apps => 'Apps',
-                          _ => p.label,
-                        },
-                      ),
-                  ],
-                ),
+            ),
+          ],
         ),
+        bottomNavigationBar: wide
+            ? null
+            : NavigationBar(
+                height: 66,
+                selectedIndex: _page.index,
+                onDestinationSelected: (index) =>
+                    _navigate(_Page.values[index]),
+                destinations: [
+                  for (final p in _Page.values)
+                    NavigationDestination(
+                      icon: Icon(p.icon),
+                      label: switch (p) {
+                        _Page.services => 'Hosts',
+                        _Page.flags => 'Flags',
+                        _Page.apps => 'Apps',
+                        _ => p.label,
+                      },
+                    ),
+                ],
+              ),
       );
     },
   );
@@ -261,7 +284,7 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
                             fontSize: 14,
                           ),
                         ),
-                        onTap: () => setState(() => _page = p),
+                        onTap: () => _navigate(p),
                       ),
                     ),
                   ),
@@ -327,7 +350,7 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
                           ? Icons.visibility_outlined
                           : Icons.power_settings_new,
                     ),
-                    label: Text('$status  ·  Open controls'),
+                    label: Text('$status  ·  Protection'),
                   ),
                 ),
               ),
@@ -347,8 +370,17 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
               icon: const Icon(Icons.settings_outlined, size: 20),
             ),
             IconButton(
-              onPressed: _controller.refresh,
-              tooltip: 'Refresh observation status',
+              onPressed: _controller.busy
+                  ? null
+                  : () {
+                      _controller.refresh();
+                      if (_controller.viewingArchive &&
+                          _page != _Page.protection &&
+                          _page != _Page.flags) {
+                        _controller.refreshArchive();
+                      }
+                    },
+              tooltip: 'Refresh',
               icon: const Icon(Icons.refresh, size: 19),
             ),
           ],
@@ -393,22 +425,10 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
               selected: archived,
               onSelected: (_) => _controller.selectHistory(true),
             ),
-            if (archived)
-              IconButton(
-                tooltip: 'Refresh saved activity',
-                onPressed: _controller.loadingArchive || _controller.busy
-                    ? null
-                    : _controller.refreshArchive,
-                icon: const Icon(Icons.refresh),
-              ),
           ],
         ),
-        if (archived)
-          Text(
-            'Saved on this Mac · Flagged or blocked when saved · Up to '
-            '${MaterialLocalizations.of(context).formatDecimal(s.archiveCapacity)} records or ${s.archiveMiB} MiB',
-          ),
-        if (_controller.loadingArchive) const LinearProgressIndicator(),
+        if (archived && _controller.loadingArchive)
+          const LinearProgressIndicator(),
         if (archived && _controller.archiveError != null)
           Text(_controller.archiveError!),
         const SizedBox(height: 12),
@@ -420,8 +440,21 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
         const Padding(
           padding: EdgeInsets.only(bottom: 12),
           child: Text(
-            'Block only is on. This view shows earlier activity. No new records are being saved.',
+            'Block only is on. This view shows earlier activity.',
             style: TextStyle(color: forest, fontWeight: FontWeight.w600),
+          ),
+        ),
+      );
+    }
+    if (_page == _Page.activity && _returnPage != null) {
+      children.insert(
+        0,
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            icon: const Icon(Icons.arrow_back, size: 17),
+            label: Text('Back to ${_returnPage!.label}'),
+            onPressed: () => _navigate(_returnPage!),
           ),
         ),
       );
@@ -430,11 +463,7 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
       key: PageStorageKey((
         _page,
         archived,
-        _page == _Page.activity
-            ? _activityVisit
-            : _page == _Page.flags
-            ? _flagVisit
-            : 0,
+        _page == _Page.activity ? _activityVisit : 0,
       )),
       padding: const EdgeInsets.fromLTRB(24, 22, 24, 28),
       itemCount: children.length,
@@ -454,8 +483,10 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
         onModeChanged: (mode) => setState(() => _selection = mode),
         onIPChanged: (value) => setState(() => _ipOnly = value),
         openSettings: () => _openAdvancedSettings(s),
-        openRules: () => setState(() => _page = _Page.flags),
-        openOverview: () => setState(() => _page = _Page.overview),
+        openOverview: () {
+          _controller.selectHistory(false);
+          _navigate(_Page.overview);
+        },
       ),
     ),
   );
@@ -504,9 +535,11 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
     return [
       _title(
         'Privacy overview',
-        last == null
+        _controller.viewingArchive
+            ? 'Flagged and blocked when saved'
+            : last == null
             ? 'Local network activity on this Mac'
-            : 'Last sample at ${clockLabel(last, seconds: true)} · Local time',
+            : 'Last updated ${clockLabel(last, seconds: true)}',
       ),
       LayoutBuilder(
         builder: (context, c) {
@@ -556,15 +589,15 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 const Text(
-                  'Top matched services',
+                  'Top matches',
                   style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 8),
                 if (groups.isEmpty)
                   Text(
                     s.hasSample
-                        ? 'No retained record matches a service label.'
-                        : 'Matched services appear here during observation.',
+                        ? 'No matches yet.'
+                        : 'Start observation to see matches.',
                   ),
                 for (final group in groups.take(3))
                   _serviceTile(group, groups.first.value.length),
@@ -617,9 +650,7 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
             if (insights.flaggedOrBlockedApps.isEmpty)
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 8),
-                child: Text(
-                  'Apps appear here when an observed record is flagged or blocked.',
-                ),
+                child: Text('No flagged or blocked apps yet.'),
               ),
             for (final app in ranked(
               insights.flaggedOrBlockedApps,
@@ -628,14 +659,19 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
               ListTile(
                 title: Text(app.value.first.processLabel),
                 trailing: Text('${app.value.length}'),
-                onTap: _openApplications,
+                onTap: () => _explore(
+                  RecordFilter.all,
+                  label: app.value.first.processLabel,
+                  where: (row) =>
+                      row.applicationKey == app.key && row.flaggedOrBlocked,
+                ),
               ),
           ],
         ),
       ),
       _heading('Recently flagged'),
       if (!records.any((r) => r.isFlagged))
-        const Text('Flag matches appear here as activity is observed.'),
+        const Text('No flagged activity yet.'),
       for (final row in records.where((r) => r.isFlagged).take(4))
         _connectionTile(row),
     ];
@@ -655,7 +691,7 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
             style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
           ),
           const Text(
-            'Share of retained records with a matching flag.',
+            'A record can match several categories.',
             style: TextStyle(color: muted, fontSize: 13),
           ),
           for (final category in [...categories, 'Tracking', 'Other listed'])
@@ -669,7 +705,7 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
                     count > 0 ||
                     s.rules.any((rule) => rule.category == category);
                 final label = category == 'User-defined'
-                    ? 'Personal / uncategorized'
+                    ? 'Personal flags'
                     : category;
                 final value = !hasRules
                     ? 'No rules'
@@ -758,7 +794,11 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
       insights.services,
       (k) => k.name,
     ).where((g) => _category == null || g.key.category == _category).toList();
-    final hosts = ranked(insights.destinations, (k) => k);
+    final query = _destinationSearch.text.trim().toLowerCase();
+    final hosts = ranked(
+      insights.destinations,
+      (k) => k,
+    ).where((entry) => entry.key.toLowerCase().contains(query)).toList();
     final knownCategories = {
       ...categories,
       'Tracking',
@@ -768,14 +808,14 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
     return [
       _title(
         'Destinations',
-        'Explore the domains and IPs contacted by apps. The originating browser tab or website is unavailable.',
+        'Select a destination to see which apps contacted it.',
       ),
       Align(
         alignment: Alignment.centerLeft,
         child: SegmentedButton<bool>(
           segments: const [
-            ButtonSegment(value: true, label: Text('By service')),
-            ButtonSegment(value: false, label: Text('By domain or IP')),
+            ButtonSegment(value: false, label: Text('Domains & IPs')),
+            ButtonSegment(value: true, label: Text('Flag matches')),
           ],
           selected: {_byService},
           onSelectionChanged: (v) => setState(() => _byService = v.single),
@@ -795,25 +835,45 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
               ),
           ],
         ),
-        _heading('Matched services'),
+        _heading('Matches by source'),
         if (groups.isEmpty)
           InsightPanel(
             child: Text(
               _category != null &&
                       !s.lists.covers(_category!) &&
                       !s.rules.any((r) => r.category == _category)
-                  ? 'No ${_category!.toLowerCase()} rules in your catalog yet. You can label a destination in Flags & sources.'
-                  : 'No retained records match this selection.',
+                  ? 'No ${_category!.toLowerCase()} rules enabled.'
+                  : 'No matches in this category.',
             ),
           ),
         for (final group in groups)
           _serviceTile(group, groups.first.value.length),
       ] else ...[
-        _heading('Observed domains and IP addresses'),
+        const SizedBox(height: 14),
+        TextField(
+          controller: _destinationSearch,
+          autocorrect: false,
+          enableSuggestions: false,
+          decoration: InputDecoration(
+            prefixIcon: const Icon(Icons.search),
+            labelText: 'Search domains or IPs',
+            suffixIcon: query.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: 'Clear search',
+                    icon: const Icon(Icons.close),
+                    onPressed: () => setState(_destinationSearch.clear),
+                  ),
+          ),
+          onChanged: (_) => setState(() {}),
+        ),
+        const SizedBox(height: 10),
         if (hosts.isEmpty)
-          const InsightPanel(
+          InsightPanel(
             child: Text(
-              'Destinations appear here when the collector sees activity.',
+              query.isEmpty
+                  ? 'No destinations in this history.'
+                  : 'No matching domains or IPs.',
             ),
           ),
         for (final group in hosts)
@@ -856,10 +916,7 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
       });
     }
     return [
-      _title(
-        'Applications',
-        'Choose an app or helper to see its DNS lookups, connections and matched services.',
-      ),
+      _title('Applications', 'Select an app to explore its destinations.'),
       TrafficPanel(
         snapshot: s,
         summary: traffic,
@@ -964,9 +1021,11 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
     return [
       _title(
         'Network activity',
-        'Inspect a record to see the process, destination, evidence and firewall decision.',
+        'Select a record to inspect it, add a flag or block a destination.',
       ),
       TextField(
+        autocorrect: false,
+        enableSuggestions: false,
         controller: _search,
         decoration: InputDecoration(
           labelText: 'Search apps, domains or services',
@@ -979,7 +1038,10 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
                   onPressed: () => setState(() => _search.clear()),
                 ),
         ),
-        onChanged: (_) => setState(() => _shown = 60),
+        onChanged: (_) => setState(() {
+          _pair = null;
+          _shown = 60;
+        }),
       ),
       const SizedBox(height: 10),
       Wrap(
@@ -992,6 +1054,7 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
               selected: _filter == f,
               onSelected: (_) => setState(() {
                 _filter = f;
+                _pair = null;
                 _shown = 60;
               }),
             ),
@@ -1044,7 +1107,10 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
         Align(
           alignment: Alignment.centerLeft,
           child: InputChip(
-            label: Text('${pair.app} → ${pair.host}'),
+            label: Text(
+              '${pair.app} → ${pair.host}',
+              overflow: TextOverflow.ellipsis,
+            ),
             onDeleted: () => setState(() => _pair = null),
           ),
         ),
@@ -1064,10 +1130,30 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
       ),
       if (visible.isEmpty)
         InsightPanel(
-          child: Text(
-            records.isEmpty
-                ? 'No retained records. Choose an observation mode in Protection to collect activity.'
-                : 'No records match these filters. Try All records or clear your search.',
+          child: Column(
+            children: [
+              Text(
+                records.isEmpty
+                    ? _controller.viewingArchive
+                          ? 'No saved flags or blocks yet.'
+                          : _controller.snapshot!.running
+                          ? 'Waiting for activity…'
+                          : 'Start observation to see activity.'
+                    : 'No records match these filters.',
+              ),
+              if (records.isNotEmpty)
+                TextButton(
+                  onPressed: () => _explore(RecordFilter.all),
+                  child: const Text('Reset filters'),
+                ),
+              if (records.isEmpty &&
+                  !_controller.viewingArchive &&
+                  !_controller.snapshot!.running)
+                TextButton(
+                  onPressed: () => _navigate(_Page.protection),
+                  child: const Text('Open protection'),
+                ),
+            ],
           ),
         ),
       for (final row in visible.take(_shown)) _connectionTile(row),
@@ -1084,94 +1170,69 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
   List<Widget> _sources(ObservationSnapshot s) => [
     _title(
       'Flags & sources',
-      'Choose which destinations to highlight. Personal flags apply to recent and future activity. Saved records keep their historical labels.',
+      'Flags highlight activity. Manage blocking in Protection.',
     ),
-    InsightPanel(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Text(
-            'Add a local flag',
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _pattern,
-            maxLength: 253,
-            autocorrect: false,
-            enableSuggestions: false,
-            decoration: const InputDecoration(
-              labelText: 'Domain or IP address',
-              hintText: 'example.com',
-            ),
-          ),
-          const SizedBox(height: 8),
-          TextField(
-            controller: _name,
-            maxLength: 100,
-            decoration: const InputDecoration(
-              labelText: 'Display label',
-              hintText: 'Name this destination',
-            ),
-          ),
-          const SizedBox(height: 8),
-          DropdownButtonFormField<String>(
-            value: _flagCategory,
-            decoration: const InputDecoration(labelText: 'Category'),
-            items: [
-              for (final category in categories)
-                DropdownMenuItem(value: category, child: Text(category)),
-            ],
-            onChanged: (v) => setState(() => _flagCategory = v!),
-          ),
-          const SizedBox(height: 10),
-          const Text(
-            'A domain flag includes subdomains. Personal flags highlight matches for review. Manage blocking separately in Protection → Blocklists.',
-          ),
-          const SizedBox(height: 10),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: FilledButton.icon(
-              onPressed: _controller.busy ? null : _saveFlag,
-              icon: const Icon(Icons.add, size: 18),
-              label: const Text('Save flag locally'),
-            ),
-          ),
-        ],
-      ),
+    Row(
+      children: [
+        Expanded(child: _heading('Your flags')),
+        FilledButton.icon(
+          onPressed: _controller.busy ? null : () => _addFlag(),
+          icon: const Icon(Icons.add, size: 18),
+          label: const Text('Add flag'),
+        ),
+      ],
     ),
-    _heading('Your flags'),
     if (!s.rules.any((f) => f.isUserRule))
-      const Text('Your saved labels will appear here.'),
+      const Padding(
+        padding: EdgeInsets.only(top: 10),
+        child: InsightPanel(
+          child: Text('Add a domain or IP to highlight it in Activity.'),
+        ),
+      ),
     for (final f in s.rules.where((f) => f.isUserRule)) _ruleTile(f),
     _heading('Built-in rules'),
-    if (s.lists.available)
-      Text(
-        'List matches appear on activity records. Manage the ${s.lists.level} profile in Protection → Blocklists.',
-      ),
-    Text(
-      'Catalog ${s.catalogVersion} · ${s.rules.where((f) => !f.isUserRule).length} rules. Expand a rule to inspect its evidence.',
+    const Text(
+      'These analytics labels use provider documentation.',
+      style: TextStyle(color: muted),
     ),
     for (final f in s.rules.where((f) => !f.isUserRule)) _ruleTile(f),
+    if (s.lists.available) ...[
+      _heading('More sources'),
+      InsightPanel(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Blocklists · ${s.lists.level}',
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+            Text(
+              s.lists.brokerCount == 0
+                  ? 'Data broker registry is off.'
+                  : '${s.lists.brokerCount} broker websites imported.',
+            ),
+            TextButton(
+              onPressed: () => _navigate(_Page.protection),
+              child: const Text('Open protection'),
+            ),
+          ],
+        ),
+      ),
+    ],
   ];
 
-  Future<void> _saveFlag() async {
-    final label = _name.text.trim(), pattern = _pattern.text.trim();
-    if (label.isEmpty || pattern.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Enter a domain or IP and a display label.'),
-        ),
-      );
-      return;
+  Future<void> _addFlag([String? destination]) async {
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) =>
+          FlagDialog(controller: _controller, destination: destination),
+    );
+    if (mounted && saved == true) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Flag saved on this Mac.')));
     }
-    await _controller.addFlag(pattern, label, category: _flagCategory);
-    if (!mounted || _controller.message != null) return;
-    _pattern.clear();
-    _name.clear();
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text('Saved $label for $pattern.')));
   }
 
   Widget _ruleTile(EndpointFlag f) => Card(
@@ -1255,13 +1316,7 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
       );
       return;
     }
-    setState(() {
-      _flagVisit++;
-      _page = _Page.flags;
-      _pattern.text = row.destination;
-      _name.clear();
-      _flagCategory = 'User-defined';
-    });
+    await _addFlag(row.destination);
   }
 
   Future<void> _openAdvancedSettings(ObservationSnapshot snapshot) async {
@@ -1279,7 +1334,7 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
       builder: (context) => AlertDialog(
         title: const Text('Clear all recent and saved activity?'),
         content: const Text(
-          'Recent records and saved flagged activity will be removed from this Mac. If observation continues, currently open connections can appear again in the next IP snapshot. Your flag rules are kept.',
+          'Deletes recent activity and saved history from this Mac. Your rules stay in place. This cannot be undone.',
         ),
         actions: [
           TextButton(
@@ -1288,7 +1343,7 @@ class _ActivityDashboardScreenState extends State<ActivityDashboardScreen>
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Clear session'),
+            child: const Text('Clear all history'),
           ),
         ],
       ),

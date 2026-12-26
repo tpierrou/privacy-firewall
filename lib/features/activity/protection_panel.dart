@@ -59,7 +59,7 @@ extension ProtectionStatus on ObservationSnapshot {
   }
 }
 
-/// The selected mode is a draft. Only a native snapshot can indicate a live session.
+/// The selection describes the next session. Status always comes from macOS.
 class ProtectionPanel extends StatelessWidget {
   const ProtectionPanel({
     super.key,
@@ -71,16 +71,14 @@ class ProtectionPanel extends StatelessWidget {
     required this.onIPChanged,
     required this.openSettings,
     required this.openOverview,
-    required this.openRules,
   });
-
   final ActivityController controller;
   final ObservationSnapshot snapshot;
   final ProtectionMode selection;
   final bool ipOnly;
   final ValueChanged<ProtectionMode> onModeChanged;
   final ValueChanged<bool> onIPChanged;
-  final VoidCallback openSettings, openOverview, openRules;
+  final VoidCallback openSettings, openOverview;
 
   ProtectionMode get mode => snapshot.running ? snapshot.activeMode : selection;
   bool get locked => snapshot.canStop || controller.busy;
@@ -91,50 +89,47 @@ class ProtectionPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final s = snapshot;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _controls(context),
         const SizedBox(height: 16),
-        if (snapshot.dnsAvailable && snapshot.extensionBundled) ...[
+        if (s.dnsAvailable && s.extensionBundled) ...[
           _blocklists(context),
-          if (snapshot.appBlocks.isNotEmpty) ...[
+          if (s.appBlocks.isNotEmpty) ...[
             const SizedBox(height: 12),
-            AppBlocksPanel(snapshot: snapshot, controller: controller),
+            AppBlocksPanel(snapshot: s, controller: controller),
           ],
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
+          _connectionFilter(),
+          const SizedBox(height: 12),
         ],
-        _modeDetails(),
-        const SizedBox(height: 16),
         _advancedOptions(),
       ],
     );
   }
 
-  bool get blocking => mode != ProtectionMode.observeOnly;
-
   Widget _controls(BuildContext context) {
     final s = snapshot;
     final stale = controller.readError != null;
-    final status = stale ? 'Status unavailable' : s.statusLabel;
     final canStart =
         !stale &&
-        (!blocking || s.dnsAvailable) &&
         (usesIP ||
             !s.dnsAvailable ||
             (s.lists.available && !s.lists.needsReview));
-    final detail = switch (mode) {
-      ProtectionMode.observeOnly =>
-        usesIP
-            ? 'Review connections by IP address without changing DNS settings.'
-            : 'See which apps contact flagged destinations. Blocking stays off.',
-      ProtectionMode.blockOnly =>
-        'Block listed domains without adding activity to your history.',
-      ProtectionMode.blockAndObserve =>
-        'Block listed domains and review activity on this Mac.',
-    };
+    final status = stale ? 'Status unavailable' : s.statusLabel;
+    final detail = s.needsDNSRetry
+        ? 'Retry or turn off Privacy Firewall DNS in System Settings.'
+        : s.dnsBusy
+        ? 'Check for a macOS approval prompt.'
+        : s.running
+        ? 'Stop to change modes or lists.'
+        : usesIP
+        ? 'IP addresses only. DNS settings stay unchanged.'
+        : 'Uses your current DNS resolver. Another DNS proxy may be disabled.';
     return Container(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(22),
       decoration: BoxDecoration(
         color: forest,
         borderRadius: BorderRadius.circular(18),
@@ -145,15 +140,15 @@ class ProtectionPanel extends StatelessWidget {
           Row(
             children: [
               CircleAvatar(
-                radius: 32,
+                radius: 25,
                 backgroundColor: const Color(0xff28554b),
                 child: Icon(
                   s.canStop ? mode.icon : Icons.power_settings_new,
-                  size: 33,
+                  size: 27,
                   color: mint,
                 ),
               ),
-              const SizedBox(width: 18),
+              const SizedBox(width: 14),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -163,54 +158,25 @@ class ProtectionPanel extends StatelessWidget {
                       child: Text(
                         status,
                         style: const TextStyle(
-                          fontSize: 28,
-                          height: 1.15,
-                          letterSpacing: -.6,
-                          fontWeight: FontWeight.w700,
                           color: Colors.white,
+                          fontSize: 26,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -.6,
                         ),
                       ),
                     ),
-                    const SizedBox(height: 6),
-                    Text(
-                      s.needsDNSRetry
-                          ? 'Retry or turn off Privacy Firewall DNS in System Settings.'
-                          : s.dnsBusy
-                          ? 'Complete any macOS prompts to continue.'
-                          : s.running
-                          ? 'Stop to change modes.'
-                          : 'Choose a mode and start when ready.',
-                      style: const TextStyle(color: Color(0xffcae1d8)),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 24),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Mode',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w600,
+                    if (s.running && !s.blockOnly && s.hasSample)
+                      Text(
+                        'Updated ${clockLabel(s.lastSampleAt!, seconds: true)}',
+                        style: const TextStyle(color: mint),
                       ),
-                    ),
-                    const SizedBox(height: 7),
-                    _modePicker(),
                   ],
                 ),
               ),
-              const SizedBox(width: 14),
+              const SizedBox(width: 8),
               FilledButton.icon(
                 style: FilledButton.styleFrom(
-                  minimumSize: const Size(144, 48),
+                  minimumSize: const Size(124, 46),
                   foregroundColor: forest,
                   backgroundColor: s.canStop ? Colors.white : mint,
                 ),
@@ -228,55 +194,112 @@ class ProtectionPanel extends StatelessWidget {
                   s.canStop ? s.stopLabel : 'Start',
                   style: const TextStyle(
                     fontSize: 16,
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.bold,
                   ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 12),
-          Text(detail, style: const TextStyle(color: Color(0xffd5e9e1))),
+          const SizedBox(height: 18),
+          if (!s.canStop && s.dnsAvailable)
+            LayoutBuilder(
+              builder: (context, c) {
+                final stacked =
+                    c.maxWidth < 510 ||
+                    MediaQuery.textScalerOf(context).scale(14) > 17;
+                return Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final value in ProtectionMode.values)
+                      SizedBox(
+                        width: stacked ? c.maxWidth : (c.maxWidth - 16) / 3,
+                        child: _choice(value),
+                      ),
+                  ],
+                );
+              },
+            )
+          else if (s.running && !s.blockOnly)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: openOverview,
+                icon: const Icon(Icons.arrow_forward),
+                style: TextButton.styleFrom(foregroundColor: mint),
+                label: const Text('View activity overview'),
+              ),
+            )
+          else if (s.blockOnly)
+            const Text(
+              'No new activity is saved.',
+              style: TextStyle(color: mint),
+            ),
+          const SizedBox(height: 10),
+          Text(
+            detail,
+            style: const TextStyle(color: Color(0xffd5e9e1), fontSize: 13),
+          ),
         ],
       ),
     );
   }
 
-  Widget _modePicker() {
-    final s = snapshot;
-    return Material(
-      borderRadius: BorderRadius.circular(10),
-      color: Colors.white,
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<ProtectionMode>(
-          value: mode,
-          isExpanded: true,
-          borderRadius: BorderRadius.circular(12),
-          padding: const EdgeInsets.symmetric(horizontal: 14),
-          icon: Icon(locked ? Icons.lock_outline : Icons.expand_more, size: 19),
-          items: [
-            for (final m in ProtectionMode.values)
-              DropdownMenuItem(
-                value: m,
-                enabled: s.dnsAvailable || m == ProtectionMode.observeOnly,
-                child: Row(
+  Widget _choice(ProtectionMode value) {
+    final selected = mode == value;
+    final color = selected ? forest : Colors.white;
+    final hint = switch (value) {
+      ProtectionMode.observeOnly => 'Log activity only',
+      ProtectionMode.blockOnly => 'Block without logging',
+      ProtectionMode.blockAndObserve => 'Block and log activity',
+    };
+    return Semantics(
+      selected: selected,
+      button: true,
+      inMutuallyExclusiveGroup: true,
+      child: Material(
+        color: selected ? mint : const Color(0xff28554b),
+        borderRadius: BorderRadius.circular(10),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: locked ? null : () => onModeChanged(value),
+          child: Padding(
+            padding: const EdgeInsets.all(13),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
                   children: [
-                    Icon(m.icon, size: 19),
-                    const SizedBox(width: 10),
-                    Flexible(
-                      child: Text(
-                        m.label,
-                        style: const TextStyle(color: forest),
-                      ),
+                    Icon(value.icon, size: 19, color: color),
+                    const Spacer(),
+                    Icon(
+                      selected
+                          ? Icons.check_circle
+                          : Icons.radio_button_unchecked,
+                      color: color,
+                      size: 18,
                     ),
                   ],
                 ),
-              ),
-          ],
-          onChanged: locked || !s.dnsAvailable
-              ? null
-              : (value) {
-                  if (value != null) onModeChanged(value);
-                },
+                const SizedBox(height: 9),
+                Text(
+                  value.label,
+                  style: TextStyle(
+                    color: color,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 15,
+                  ),
+                ),
+                Text(
+                  hint,
+                  style: TextStyle(
+                    color: selected ? forest : const Color(0xffd5e9e1),
+                    fontSize: 13,
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -290,104 +313,98 @@ class ProtectionPanel extends StatelessWidget {
       if (!lists.custom || lists.analytics) 'Analytics',
     ];
     return InsightPanel(
-      padding: 12,
+      padding: 8,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: ListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-                  leading: const Icon(Icons.rule, color: forest),
-                  title: Text(
-                    lists.available
-                        ? 'Blocklists · ${lists.level}'
-                        : 'Signed blocklists unavailable',
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  subtitle: Text(
-                    !lists.available
-                        ? 'Install a build with verified lists.'
-                        : snapshot.canStop
-                        ? 'Stop to change lists and exceptions.'
-                        : '${sources.isEmpty ? "Personal rules only" : sources.join(" · ")}'
-                              '\n${lists.allow.length} exceptions · ${lists.block.length} personal blocks · ${lists.brokerCount} registry websites',
-                  ),
-                ),
-              ),
-              if (lists.available) ...[
-                IconButton(
-                  tooltip: 'Check for signed list updates',
-                  icon: const Icon(Icons.sync),
-                  onPressed: locked ? null : controller.checkLists,
-                ),
-                OutlinedButton(
-                  onPressed: locked
-                      ? null
-                      : () => showDialog<void>(
-                          context: context,
-                          barrierDismissible: false,
-                          builder: (_) => BlocklistDialog(
-                            lists: lists,
-                            controller: controller,
+          ListTile(
+            leading: const Icon(Icons.rule, color: forest),
+            title: Text(
+              lists.available
+                  ? 'Blocklists · ${lists.level}'
+                  : 'Blocklists unavailable',
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+            subtitle: Text(
+              !lists.available
+                  ? 'Install a signed build with verified lists.'
+                  : snapshot.canStop
+                  ? 'Stop to edit lists and exceptions.'
+                  : sources.isEmpty
+                  ? 'Personal rules only'
+                  : sources.join(' · '),
+            ),
+            trailing: lists.available
+                ? OutlinedButton(
+                    onPressed: locked
+                        ? null
+                        : () => showDialog<void>(
+                            context: context,
+                            barrierDismissible: false,
+                            builder: (_) => BlocklistDialog(
+                              lists: lists,
+                              controller: controller,
+                            ),
                           ),
-                        ),
-                  child: const Text('Manage'),
-                ),
-              ],
-            ],
+                    child: const Text('Manage'),
+                  )
+                : null,
           ),
           if (lists.status.isNotEmpty)
-            Text(lists.status, style: const TextStyle(color: muted)),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+              child: Semantics(
+                liveRegion: true,
+                child: Text(lists.status, style: const TextStyle(color: muted)),
+              ),
+            ),
         ],
       ),
     );
   }
 
-  Widget _modeDetails() {
+  Widget _connectionFilter() {
     final s = snapshot;
-    final recording = mode != ProtectionMode.blockOnly;
-    final usesDNS = s.dnsAvailable && !usesIP;
+    final message = s.installationStatus;
+    final configured = s.filterConfigured == true;
+    final description = usesIP
+        ? 'Turn off Live IP snapshots to use the filter.'
+        : s.running
+        ? s.socketsActive
+              ? 'Active · Per-app connections and IP rules'
+              : !s.dnsReady
+              ? 'Checking filter status…'
+              : 'DNS only · Stop to set up the filter.'
+        : configured
+        ? 'Configured · Measures data usage when observing.'
+        : 'Optional · See data usage and block IPs per app.';
     return InsightPanel(
+      padding: 8,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _info(
-            Icons.shield_outlined,
-            'Blocking',
-            blocking
-                ? 'Matches to your active rules are blocked. Personal flags only highlight matches.'
-                : 'Privacy Firewall allows traffic and highlights flag matches.',
-            'Review rules',
-            openRules,
-          ),
-          const Divider(height: 30, color: hairline),
-          _info(
-            Icons.history,
-            'Activity history',
-            !recording
-                ? 'No new records are saved. Earlier activity remains available until it expires.'
-                : s.archiveAvailable
-                ? 'Recent activity stays in memory. Flagged and blocked records are saved on this Mac.'
-                : 'Recent activity stays in memory. Saved history is unavailable.',
-            'See overview',
-            openOverview,
-          ),
-          if (usesDNS) ...[
-            const Divider(height: 30, color: hairline),
-            const Text(
-              'Uses your existing DNS resolver. If you rely on another DNS proxy, use Observe only with Live IP snapshots.',
-              style: TextStyle(color: muted, fontSize: 13),
+          ListTile(
+            leading: const Icon(Icons.swap_vert, color: forest),
+            title: const Text(
+              'Connection filter',
+              style: TextStyle(fontWeight: FontWeight.bold),
             ),
-          ],
-          if (!s.dnsAvailable) ...[
-            const Divider(height: 30, color: hairline),
-            const Text(
-              'DNS blocking requires the signed app with its extension on macOS 15 or later.',
-              style: TextStyle(color: muted),
+            subtitle: Text(description),
+            trailing: !s.canStop && !usesIP
+                ? OutlinedButton(
+                    onPressed: locked ? null : controller.activate,
+                    child: Text(configured ? 'Set up again' : 'Set up'),
+                  )
+                : null,
+          ),
+          if (message.isNotEmpty && !s.running && !s.dnsBusy)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Semantics(
+                liveRegion: true,
+                child: Text(message, style: const TextStyle(color: muted)),
+              ),
             ),
-          ],
         ],
       ),
     );
@@ -395,12 +412,8 @@ class ProtectionPanel extends StatelessWidget {
 
   Widget _advancedOptions() {
     final s = snapshot;
-    return Material(
-      color: Colors.white,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: const BorderSide(color: hairline),
-      ),
+    return InsightPanel(
+      padding: 8,
       child: ExpansionTile(
         key: const PageStorageKey('protectionOptions'),
         leading: const Icon(Icons.tune, color: forest),
@@ -409,59 +422,46 @@ class ProtectionPanel extends StatelessWidget {
           style: TextStyle(fontWeight: FontWeight.w600),
         ),
         shape: const Border(),
-        childrenPadding: const EdgeInsets.fromLTRB(20, 0, 20, 18),
-        expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (s.extensionBundled) ...[
             SwitchListTile(
-              contentPadding: EdgeInsets.zero,
               title: const Text('Live IP snapshots'),
               subtitle: Text(
-                blocking
-                    ? 'Choose Observe only to use IP snapshots.'
-                    : 'Skip the network extension. Domain names are unavailable.',
+                mode != ProtectionMode.observeOnly
+                    ? 'Available in Observe only.'
+                    : 'Skip DNS and show IP addresses only.',
               ),
               value: usesIP,
-              onChanged: locked || blocking ? null : onIPChanged,
+              onChanged: locked || mode != ProtectionMode.observeOnly
+                  ? null
+                  : onIPChanged,
             ),
-            const Divider(color: hairline),
-            const Text(
-              'Optional connection filter',
-              style: TextStyle(fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 4),
-            const Text(
-              'Adds per-app connections and transfer volumes. App rules cover visible destinations on any port. DNS list rules also apply to visible names on ports 80 and 443.',
-            ),
-            const SizedBox(height: 6),
-            if (s.running && !s.blockOnly && s.mode == 'networkExtension')
-              Text(
-                s.socketsActive
-                    ? 'Connection filter is reporting.'
-                    : 'Waiting for the connection filter. DNS alone cannot measure traffic.',
+            if (s.filterConfigured != false)
+              ListTile(
+                title: const Text('Disable connection filter'),
+                subtitle: const Text(
+                  'Keep DNS rules. Stop measuring individual connections.',
+                ),
+                enabled: !locked,
+                onTap: locked ? null : controller.disableObserver,
+                trailing: const Icon(Icons.power_settings_new),
               ),
-            Text(s.installationStatus, style: const TextStyle(color: muted)),
-            Wrap(
-              spacing: 8,
-              children: [
-                OutlinedButton(
-                  onPressed: locked ? null : controller.activate,
-                  child: const Text('Request macOS observer approval'),
+            if (s.lists.available)
+              ListTile(
+                title: const Text('Check for list updates'),
+                subtitle: Text(
+                  s.lists.online
+                      ? 'Signed updates are checked daily.'
+                      : 'This build accepts local updates only.',
                 ),
-                TextButton(
-                  onPressed: locked ? null : controller.disableObserver,
-                  child: const Text('Disable connection filter'),
-                ),
-              ],
-            ),
-            const Divider(color: hairline),
+                enabled: !locked,
+                onTap: locked ? null : controller.checkLists,
+                trailing: const Icon(Icons.sync),
+              ),
           ],
           ListTile(
-            contentPadding: EdgeInsets.zero,
             title: const Text('Activity retention'),
-            subtitle: const Text(
-              'Adjust how much activity you keep and for how long.',
-            ),
+            subtitle: const Text('Set time and storage limits.'),
             trailing: const Icon(Icons.chevron_right),
             onTap: controller.busy ? null : openSettings,
           ),
@@ -469,38 +469,6 @@ class ProtectionPanel extends StatelessWidget {
       ),
     );
   }
-
-  Widget _info(
-    IconData icon,
-    String title,
-    String detail,
-    String action,
-    VoidCallback onTap,
-  ) => Row(
-    children: [
-      Icon(icon, color: forest),
-      const SizedBox(width: 16),
-      Expanded(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              title,
-              style: const TextStyle(
-                fontWeight: FontWeight.w700,
-                fontSize: 16,
-                color: forest,
-              ),
-            ),
-            const SizedBox(height: 3),
-            Text(detail, style: const TextStyle(color: muted)),
-          ],
-        ),
-      ),
-      const SizedBox(width: 10),
-      TextButton(onPressed: onTap, child: Text(action)),
-    ],
-  );
 
   Future<void> _start(BuildContext context) async {
     if (mode == ProtectionMode.observeOnly) {
@@ -516,9 +484,9 @@ class ProtectionPanel extends StatelessWidget {
           width: 440,
           child: SingleChildScrollView(
             child: Text(
-              'This changes DNS handling across this Mac and can switch off another DNS proxy. Allowed lookups go to your existing resolver.\n\n'
+              'Blocking applies across this Mac and may disable another DNS proxy.\n\n'
               '${record ? "Activity will be recorded locally." : "No new activity will be recorded."} '
-              'Blocking continues if you close the window. Choose Stop or quit the app to end it.\n\n'
+              'Closing the window keeps blocking on. Stop or quit to turn it off.\n\n'
               'If DNS fails, choose Stop or disable Privacy Firewall DNS in System Settings → Network → VPN & Filters.',
             ),
           ),

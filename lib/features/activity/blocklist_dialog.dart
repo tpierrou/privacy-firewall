@@ -25,6 +25,7 @@ class _BlocklistDialogState extends State<BlocklistDialog> {
   late final allow = TextEditingController(text: widget.lists.allow.join('\n'));
   late final block = TextEditingController(text: widget.lists.block.join('\n'));
   String registry = 'keep';
+  int section = 0;
   String? error;
   bool saving = false;
 
@@ -99,7 +100,10 @@ class _BlocklistDialogState extends State<BlocklistDialog> {
         });
       }
     } on FormatException catch (e) {
-      setState(() => error = e.message);
+      setState(() {
+        section = 1;
+        error = e.message;
+      });
     }
   }
 
@@ -118,7 +122,7 @@ class _BlocklistDialogState extends State<BlocklistDialog> {
 
   Widget _editor(String label, TextEditingController controller) => TextField(
     controller: controller,
-    minLines: 2,
+    minLines: 3,
     maxLines: 5,
     enabled: !saving,
     autocorrect: false,
@@ -134,128 +138,209 @@ class _BlocklistDialogState extends State<BlocklistDialog> {
   Widget build(BuildContext context) {
     final lists = widget.lists;
     final number = MaterialLocalizations.of(context).formatDecimal;
-    return AlertDialog(
-      title: const Text('Blocklists'),
-      content: SizedBox(
-        width: 520,
-        child: SingleChildScrollView(
+    return PopScope(
+      canPop: !saving,
+      child: AlertDialog(
+        title: const Text('Blocklists'),
+        content: SizedBox(
+          width: 510,
+          height: 435,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SegmentedButton<bool>(
-                segments: const [
-                  ButtonSegment(value: false, label: Text('Strict')),
-                  ButtonSegment(value: true, label: Text('Custom')),
-                ],
-                selected: {custom},
-                onSelectionChanged: saving
-                    ? null
-                    : (v) => setState(() => custom = v.single),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                custom
-                    ? 'Choose your sources. Personal rules apply in both profiles.'
-                    : 'All sources are enabled. Some sites may break. Add exceptions below or choose Custom.',
-              ),
-              _list(
-                'HaGeZi Pro',
-                '${number(lists.proCount)} domains · Ads, trackers, telemetry and other unwanted traffic',
-                pro,
-                (v) => pro = v,
-              ),
-              _list(
-                'AdGuard DNS Filter',
-                '${number(lists.adguardCount)} supported domain rules · Ads and tracking',
-                adguard,
-                (v) => adguard = v,
-              ),
-              _list(
-                'Documented analytics',
-                'Five exact Google Analytics, Amplitude and Mixpanel hosts',
-                analytics,
-                (v) => analytics = v,
-              ),
-              const Text(
-                'Lists overlap. A host can still match another enabled list. The local test domain is always available for testing.',
-                style: TextStyle(color: muted),
-              ),
-              const Divider(height: 30),
-              const Text(
-                'Personal rules',
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-              const Text(
-                'One domain per line, including subdomains. Allow takes priority. Flags alone never block a domain.',
-              ),
-              const SizedBox(height: 16),
-              _editor('Always allow', allow),
-              const SizedBox(height: 16),
-              _editor('Always block in blocking modes', block),
-              const Divider(height: 30),
-              const Text(
-                'California Data Broker Registry',
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-              Text(
-                '${number(lists.brokerCount)} listed websites · Informational only. Exact website matches do not establish that data was sold.',
-              ),
-              const SizedBox(height: 6),
-              const Text(
-                'On save, an import downloads the public CSV from cppa.ca.gov. The site sees your IP. Only business names and website hosts are kept locally.',
-              ),
-              DropdownButton<String>(
-                value: registry,
-                isExpanded: true,
-                items: [
-                  const DropdownMenuItem(
-                    value: 'keep',
-                    child: Text('Leave unchanged'),
-                  ),
-                  const DropdownMenuItem(
-                    value: 'download',
-                    child: Text('Import or refresh on save'),
-                  ),
-                  if (lists.brokerCount > 0)
-                    const DropdownMenuItem(
-                      value: 'remove',
-                      child: Text('Remove registry from future matches'),
+              Row(
+                children: [
+                  for (final (index, label) in const [
+                    'Lists',
+                    'My rules',
+                    'Data brokers',
+                  ].indexed)
+                    Expanded(
+                      child: Semantics(
+                        selected: section == index,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            border: Border(
+                              bottom: BorderSide(
+                                color: section == index ? forest : hairline,
+                                width: 2,
+                              ),
+                            ),
+                          ),
+                          child: TextButton(
+                            onPressed: saving
+                                ? null
+                                : () => setState(() => section = index),
+                            child: Text(
+                              label,
+                              style: TextStyle(
+                                color: section == index ? forest : muted,
+                                fontWeight: section == index
+                                    ? FontWeight.bold
+                                    : FontWeight.normal,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                 ],
-                onChanged: saving ? null : (v) => setState(() => registry = v!),
               ),
-              const Divider(height: 30),
-              Text('Signed list version ${lists.version} · GPLv3 data'),
-              Text(
-                lists.online
-                    ? 'Checks for signed updates daily.'
-                    : 'Local updates only. No online feed configured.',
+              const SizedBox(height: 18),
+              Expanded(
+                child: SingleChildScrollView(
+                  key: ValueKey(section),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: switch (section) {
+                      0 => [
+                        SegmentedButton<bool>(
+                          segments: const [
+                            ButtonSegment(value: false, label: Text('Strict')),
+                            ButtonSegment(value: true, label: Text('Custom')),
+                          ],
+                          selected: {custom},
+                          onSelectionChanged: saving
+                              ? null
+                              : (v) => setState(() => custom = v.single),
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          custom
+                              ? 'Select lists individually. Some domains appear on multiple lists.'
+                              : 'All three lists are on. Add exceptions in My rules if a site breaks.',
+                          style: const TextStyle(color: muted),
+                        ),
+                        _list(
+                          'HaGeZi Pro',
+                          '${number(lists.proCount)} domains · Ads and tracking',
+                          pro,
+                          (v) => pro = v,
+                        ),
+                        _list(
+                          'AdGuard DNS Filter',
+                          '${number(lists.adguardCount)} supported domain rules',
+                          adguard,
+                          (v) => adguard = v,
+                        ),
+                        _list(
+                          'Documented analytics',
+                          'Google Analytics, Amplitude and Mixpanel',
+                          analytics,
+                          (v) => analytics = v,
+                        ),
+                        ExpansionTile(
+                          tilePadding: EdgeInsets.zero,
+                          title: const Text('List details and licenses'),
+                          children: [
+                            Text(
+                              'Signed version ${lists.version} · GPLv3 data. Sources and notices are in Contents/Resources/Blocklists/Sources inside the app.',
+                            ),
+                          ],
+                        ),
+                      ],
+                      1 => [
+                        const Text(
+                          'One domain per line. Rules include subdomains in both profiles. Allow takes priority.',
+                        ),
+                        const SizedBox(height: 18),
+                        _editor('Always allow', allow),
+                        const SizedBox(height: 18),
+                        _editor('Block in blocking modes', block),
+                        const SizedBox(height: 8),
+                        const Text(
+                          'These rules apply across this Mac. To block for one app, open its record in Activity.',
+                          style: TextStyle(color: muted),
+                        ),
+                      ],
+                      _ => [
+                        const Text(
+                          'California Data Broker Registry',
+                          style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          lists.brokerCount == 0
+                              ? 'No websites imported.'
+                              : '${number(lists.brokerCount)} websites stored on this Mac.',
+                        ),
+                        const SizedBox(height: 12),
+                        const Text(
+                          'Flags exact website matches without blocking. A match does not prove a sale of data.',
+                        ),
+                        const SizedBox(height: 14),
+                        DropdownButtonFormField<String>(
+                          decoration: const InputDecoration(
+                            labelText: 'When you save',
+                          ),
+                          value: registry,
+                          isExpanded: true,
+                          items: [
+                            const DropdownMenuItem(
+                              value: 'keep',
+                              child: Text('Leave unchanged'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'download',
+                              child: Text(
+                                lists.brokerCount == 0
+                                    ? 'Import registry'
+                                    : 'Refresh registry',
+                              ),
+                            ),
+                            if (lists.brokerCount > 0)
+                              const DropdownMenuItem(
+                                value: 'remove',
+                                child: Text('Remove registry'),
+                              ),
+                          ],
+                          onChanged: saving
+                              ? null
+                              : (v) => setState(() => registry = v!),
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          registry == 'remove'
+                              ? 'Past saved records keep their labels.'
+                              : 'Import contacts cppa.ca.gov, which sees your IP. Only business names and website domains are kept locally.',
+                          style: const TextStyle(color: muted),
+                        ),
+                      ],
+                    },
+                  ),
+                ),
               ),
-              const Text(
-                'Notices and original list sources are in Contents/Resources/Blocklists/Sources inside the app.',
-              ),
+              if (section != 2 && registry != 'keep')
+                Text(
+                  registry == 'download'
+                      ? 'Registry download pending'
+                      : 'Registry removal pending',
+                ),
             ],
           ),
         ),
-      ),
-      actions: [
-        if (error != null)
-          Semantics(
-            liveRegion: true,
-            child: Text(
-              error!,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
+        actions: [
+          if (error != null)
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
             ),
+          TextButton(
+            onPressed: saving ? null : () => Navigator.pop(context),
+            child: const Text('Cancel'),
           ),
-        TextButton(
-          onPressed: saving ? null : () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: saving ? null : _save,
-          child: Text(saving ? 'Saving…' : 'Save rules'),
-        ),
-      ],
+          FilledButton(
+            onPressed: saving ? null : _save,
+            child: Text(saving ? 'Saving…' : 'Save rules'),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -120,8 +120,81 @@ void main() {
     expect(find.text('12 hours'), findsOneWidget);
     expect(find.text('60 days'), findsOneWidget);
     expect(find.text('16 MiB'), findsOneWidget);
+    await tester.tap(find.text('Restore defaults'));
+    await tester.pumpAndSettle();
+    for (final value in ['30,000 records', '6 hours', '30 days', '32 MiB']) {
+      expect(find.text('$value (default)'), findsOneWidget);
+    }
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(applied, hasLength(1));
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets(
+    'find a host, reset the activity scope and flag a record in place',
+    (tester) async {
+      tester.view.physicalSize = const Size(640, 600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final writes = <Object?>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            if (call.method == 'addFlag') {
+              writes.add(call.arguments);
+              return 'test-rule';
+            }
+            return {
+              ...observationFixture(sampled: true),
+              'extensionBundled': true,
+              'dnsAvailable': true,
+              'filterConfigured': true,
+              'rules': [],
+              'connections': [
+                {...connectionFixture(), 'flags': []},
+              ],
+            };
+          });
+      await tester.pumpWidget(
+        const MaterialApp(home: ActivityDashboardScreen()),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Set up again'), findsOneWidget);
+
+      Future<void> tap(String label) async {
+        final target = find.text(label);
+        await tester.ensureVisible(target);
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      await tap('Hosts');
+      await tester.enterText(find.byType(TextField), 'example.invalid');
+      await tester.pumpAndSettle();
+      expect(find.text('No matching domains or IPs.'), findsOneWidget);
+      await tester.tap(find.byTooltip('Clear search'));
+      await tester.pumpAndSettle();
+      await tap('192.0.2.1');
+      expect(find.byType(InputChip), findsOneWidget);
+      await tap('Activity');
+      expect(find.byType(InputChip), findsNothing);
+      await tap('192.0.2.1:443');
+      await tap('Flag this destination');
+      expect(find.text('192.0.2.1'), findsOneWidget);
+      await tap('Save flag');
+      expect(find.text('Enter a destination and a label.'), findsOneWidget);
+      expect(writes, isEmpty);
+      await tester.enterText(find.byType(TextField).last, 'My host');
+      await tap('Save flag');
+      expect(writes, [
+        {'pattern': '192.0.2.1', 'name': 'My host', 'category': 'User-defined'},
+      ]);
+      expect(find.text('192.0.2.1:443'), findsOneWidget);
+      expect(find.byType(AlertDialog), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   test('missing data is not decoded as zero measured activity', () {
     for (final payload in [
@@ -196,7 +269,7 @@ void main() {
   });
 
   testWidgets(
-    'signed build starts domain observation and top apps open Applications',
+    'top app rows open matching records and the heading opens Applications',
     (tester) async {
       tester.view.physicalSize = const Size(1200, 900);
       tester.view.devicePixelRatio = 1;
@@ -248,11 +321,12 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(app);
       await tester.pumpAndSettle();
-      expect(
-        find.text('2 destinations · 1 flagged · 0 blocked'),
-        findsOneWidget,
-      );
-      await tester.tap(find.text('Overview').first);
+      expect(find.text('1 matching record'), findsOneWidget);
+      expect(find.text('192.0.2.2:443'), findsNothing);
+      await tester.tap(find.text('Back to Overview'));
+      await tester.pumpAndSettle();
+      expect(find.text('Top applications'), findsOneWidget);
+
       await tester.pumpAndSettle();
       final heading = find.text('Top applications');
       await tester.scrollUntilVisible(
@@ -351,10 +425,7 @@ void main() {
       await tester.tap(find.text('192.0.2.1:443'));
       await tester.pumpAndSettle();
       expect(find.text('Observed connection'), findsOneWidget);
-      expect(
-        find.textContaining('Unavailable for this record'),
-        findsOneWidget,
-      );
+      expect(find.textContaining('Only the IP address'), findsOneWidget);
       await tester.tap(find.text('Close'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Applications'));
@@ -362,7 +433,7 @@ void main() {
       expect(find.text('Test application'), findsOneWidget);
       await tester.tap(find.text('Flags & sources'));
       await tester.pumpAndSettle();
-      expect(find.text('Save flag locally'), findsOneWidget);
+      expect(find.text('Add flag'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     },
   );
@@ -431,6 +502,9 @@ void main() {
       await tester.tap(find.text('blocked.privacy-firewall.test · DNS'));
       await tester.pumpAndSettle();
       expect(find.text('DNS query · Refused locally'), findsOneWidget);
+      expect(find.textContaining('DNS question'), findsNothing);
+      await tester.tap(find.text('Technical details'));
+      await tester.pumpAndSettle();
       expect(find.textContaining('DNS question'), findsWidgets);
       await tester.tap(find.text('Close'));
       await tester.pumpAndSettle();

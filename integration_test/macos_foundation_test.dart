@@ -35,7 +35,10 @@ void main() {
 
       await tester.pumpWidget(const PrivacyFirewallApp());
       await tester.pumpAndSettle();
-      expect(find.text('Blocking off · Observation only'), findsOneWidget);
+      expect(
+        find.text('IP addresses only. DNS settings stay unchanged.'),
+        findsOneWidget,
+      );
       expect(find.text('Stopped'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     },

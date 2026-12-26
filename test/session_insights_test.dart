@@ -91,6 +91,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Destinations').first);
       await tester.pumpAndSettle();
+      await tester.tap(find.text('Flag matches'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Data broker'));
       await tester.pump();
       expect(find.textContaining('No data broker rules'), findsOneWidget);

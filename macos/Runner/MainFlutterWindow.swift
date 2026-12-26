@@ -13,7 +13,7 @@ class MainFlutterWindow: NSWindow {
     RegisterGeneratedPlugins(registry: flutterViewController)
 
     firewallBridge = MacOSFirewallBridge(messenger: flutterViewController.engine.binaryMessenger)
-    title = "Privacy Firewall — local network insights"
+    title = "Privacy Firewall"
     minSize = NSSize(width: 640, height: 620)
     setContentSize(NSSize(width: 1100, height: 820))
 

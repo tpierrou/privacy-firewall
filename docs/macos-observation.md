@@ -33,9 +33,9 @@ CSV parser fails explicitly if the expected format is unavailable.
 ### Flag an endpoint on this computer
 
 1. Start IP observation.
-2. Open **Activity** and turn off **Flagged records only**.
+2. Open **Activity** and select **All records**.
 3. Inspect a connection's app/process, IP, port, transport, and source.
-4. In **Flags & sources**, add that literal IP with an explanatory label.
+4. Choose **Flag this destination**, enter a label and select **Save flag**.
 5. Existing and subsequent matching records become flagged. This is your local
    classification, not a company-ownership, maliciousness, or exfiltration verdict.
 
@@ -46,15 +46,14 @@ observer below, where supplied by macOS.
 
 ### Quick test on this Mac
 
-From Terminal:
+From the project root in Terminal, run
 
 ```sh
-cd '/Users/timmy/Documents/ChatGPT/ad blocker'
-/Users/timmy/development/flutter/bin/flutter run -d macos
+flutter run -d macos
 ```
 
-Leave Terminal running while using the app. Start **Live IP snapshots**, open
-**Activity**, and turn off **Flagged records only**. Use a browser or another
+Leave Terminal running. Choose **Protection → Start**, open
+**Activity**, and select **All records**. Use a browser or another
 networked app, then allow several seconds for a sample. Follow the IP-flag steps
 above; inspect the resulting match in Activity and its group in Applications.
 An empty flagged view before adding an IP rule is expected: the five starter
@@ -64,7 +63,7 @@ For a repeatable test without contacting any external website, quit the manually
 running app and run:
 
 ```sh
-/Users/timmy/development/flutter/bin/flutter test integration_test/macos_observation_test.dart -d macos
+flutter test integration_test/macos_observation_test.dart -d macos
 ```
 
 This holds a real local TCP connection open, checks the native observation and
@@ -74,15 +73,12 @@ This test does not install or validate the signed domain observer.
 
 ## Dashboard views
 
-- **Overview:** retained observed connections, flagged records, app/process groups,
-  hostname visibility, last successful sample, and bounded-buffer information.
-- **Activity:** flagged-only/all-records toggle, search, source/app/endpoint
-  details, match explanations, and clear-session confirmation.
-- **Applications:** app-identifier groups when available, otherwise explicitly
-  process-name groups; observed/flagged totals and distinct observed destinations.
-  Browser helpers may remain separate. Clicking a group filters activity.
-- **Flags & sources:** inspectable starter evidence, local domain/IP rules,
-  source links and rule removal.
+- **Protection** starts or stops observation. The signed build also offers blocking modes, list settings and the optional connection filter.
+- **Overview** shows a timeline, counts by category and the apps with the most flagged or blocked records.
+- **Activity** lets you search, filter and inspect individual records. Clearing activity erases both recent and saved history.
+- **Destinations** groups records by domain or IP address, or by flag label.
+- **Applications** ranks apps by record count or measured traffic. Browser helpers may appear separately. Select an app to see its destinations.
+- **Flags & sources** lets you add and remove personal flags and inspect built-in evidence.
 
 Connection IDs are flow IDs or sampled PID/socket tuples, **not HTTP request
 counts**. Repeated samples update existing records. A reused socket tuple can
@@ -169,7 +165,7 @@ The notarization service receives the submitted application binary, not dashboar
 connection history. Keep signing credentials in your keychain, outside this repo.
 
 After notarization succeeds, copy the resulting app into `/Applications` yourself, launch it, open
-**Protection → Advanced options**, and request approval for the optional connection filter. Complete normal macOS prompts yourself;
+**Protection → Connection filter → Set up** if the optional filter is not configured. Complete normal macOS prompts yourself;
 do not disable SIP/Gatekeeper or use undocumented development workarounds.
 Then choose **Observe only**, leave **Live IP snapshots** off and click **Start**. A saved/enabled
 configuration alone does not establish health: the UI requires an authenticated

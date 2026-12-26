@@ -1,6 +1,6 @@
 # Test system-wide hostname coverage on a Mac
 
-Use the signed Privacy Firewall app in Applications on macOS 15 or later. DNS blocking is opt-in and stays on while the app runs. While blocking, closing the window keeps the app running. Quitting stops the DNS session. Open **Protection → Blocklists → Manage** while stopped to choose [Strict or Custom and add exceptions](blocklists.md). The host `blocked.privacy-firewall.test`, is reserved for testing. Personal flags are informational.
+Use the signed Privacy Firewall app in Applications on macOS 15 or later. DNS blocking is opt-in and stays on while the app runs. While blocking, closing the window keeps the app running. Quitting stops the DNS session. Open **Protection → Blocklists → Manage** while stopped to choose [Strict or Custom and add exceptions](blocklists.md). The host `blocked.privacy-firewall.test` is reserved for testing. Personal flags are informational.
 
 ## Observe domains
 
@@ -31,17 +31,19 @@ Select **Block only**, click **Start**, confirm and wait for **Blocking only**. 
 
 By default, **Recent activity** keeps up to six hours of traffic or 30,000 in-memory records, whichever limit is reached first. Choose **30-day flagged history** to rank apps and destinations or search records that were flagged or blocked when saved. This view loads from local SQLite on selection and has its own refresh button. By default, the app keeps the newest 10,000 saved records or up to 32 MiB of record data, whichever limit is reached first. Counts represent observed DNS lookups and connection records. **Activity → Clear activity history** erases both views.
 
-Open **Advanced settings** from the gear in the toolbar to change the limits. Recent activity can keep up to 60,000 records for 30 minutes to 24 hours. Saved flagged activity can keep up to 30,000 records for 1 to 90 days with an 8 to 128 MiB record-data budget. Each store applies whichever limit it reaches first. Lowering a limit immediately trims the oldest records above it. SQLite can reuse pages after trimming, so the file size can exceed the current record-data budget.
+Open **Advanced settings** from the gear in the toolbar to change the limits. **Restore defaults** fills in the original values. Review and apply them to save, or cancel to keep your current limits. Recent activity can keep up to 60,000 records for 30 minutes to 24 hours. Saved flagged activity can keep up to 30,000 records for 1 to 90 days with an 8 to 128 MiB record-data budget. Each store applies whichever limit it reaches first. Lowering a limit immediately trims the oldest records above it. SQLite can reuse pages after trimming, so the file size can exceed the current record-data budget.
 
-Click a count on Overview or a timeline bar to inspect its underlying records. In Destinations, choose **By service** and a category to see matched labels, or **By domain or IP** to include unclassified endpoints. Open a service to see the processes and destinations behind its records. A category marked **No rules** has no classification coverage in your current catalog.
+Click a count on Overview or a timeline bar to inspect its underlying records. Select the **Top applications** heading for all apps or a row to see that app’s flagged or blocked activity. Use **Back** to return or select **Activity** to reset the filters.
 
-In Applications, select a process to review its activity. Open a record for the hostname source, firewall decision and matching rule. **Flag this destination** fills in the address so you can save a local label and category. Removing a personal flag updates the classification of retained records. A browser process identifies which browser contacted an endpoint. Identifying the initiating tab or page requires additional browser data.
+Open **Destinations → Domains & IPs** to search all observed addresses. Select one to see which apps contacted it. Choose **Flag matches** and a category to explore matched labels. A category marked **No rules** has no classification coverage in your current catalog.
+
+In Applications, select a process to review its activity. Open a record for the hostname source, firewall decision and matching rule. **Flag this destination** fills in the address. Enter a label, choose a category and select **Save flag**. To flag an address before visiting it, use **Flags & sources → Add flag**. Removing a personal flag updates the classification of retained records. A browser process identifies which browser contacted an endpoint. Identifying the initiating tab or page requires additional browser data.
 
 ## Test app blocks and traffic volumes
 
 Use a signed, notarized installation with extension version 9 or later. This feature is experimental. The packaged extension needs a live test on each target Mac.
 
-1. With protection stopped, choose **Protection → Advanced options → Request macOS observer approval** and approve the connection filter. Leave **Live IP snapshots** off. Start **Observe only**. Check the filter status in Advanced options. If it stays unavailable, DNS records alone cannot populate transfer totals.
+1. With protection stopped, check **Protection → Connection filter**. If it does not say **Configured**, choose **Set up** and approve the filter. Leave **Live IP snapshots** off. Start **Observe only**, then check for **Active** under **Connection filter**. If it stays unavailable, DNS records alone cannot populate transfer totals.
 2. Open a new connection, for example with `curl --http1.1 --max-time 10 -o /dev/null https://example.org/`. Inspect **Activity → Connections**. Check the app identity and destination, then allow time for a statistics or close report. Open **Applications → Most data**. Select the app to see app–destination pairs. Missing counters are excluded. Compare repeated requests and look for additional bytes.
 3. For an isolated DNS test, run `dig +time=2 +tries=1 example.org. A`. In Activity open the DNS record attributed to dig, choose **Block for this app** and review the exact pair. Saving a block keeps observation mode unchanged. Repeat the query and check that it still forwards.
 4. Stop, choose **Block & observe** and start. Wait for sync under **Protection → App blocks**. Repeat dig and check for **Refused locally** with an app-specific match. A fresh query from a different app identifier should still forward if no other rule applies. A helper or system resolver can own the lookup instead of the foreground app.
@@ -62,7 +64,7 @@ Only sockets with a matching rule candidate may pause for app identification. If
 
 ## Compare Chrome, Safari, Firefox and a native client
 
-To also capture connections, open **Protection → Advanced options → Request macOS observer approval** while stopped. Approve the connection filter. Leave **Live IP snapshots** off and start **Block & observe**.
+To also capture connections, open **Protection → Connection filter → Set up** while stopped. Approve the connection filter. Leave **Live IP snapshots** off and start **Block & observe**.
 
 With each browser's normal privacy settings, visit `https://example.com/` as a control, then try the documented analytics endpoint `https://www.google-analytics.com/` during the test. For a native TCP comparison you can use `curl --http1.1 -I --max-time 5 https://www.google-analytics.com/`. The request may reach the destination if that path falls outside coverage. In Activity inspect the **application**, **hostname source**, and **state**. DNS queries, socket attempts, and HTTP requests count different things. Browser helpers or the system resolver may own an event. Where the kernel cannot attribute a query to the current user, the app omits the row.
 

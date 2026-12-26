@@ -44,7 +44,7 @@ class _AdvancedSettingsDialogState extends State<AdvancedSettingsDialog> {
         _savedMiB < previous.savedMiB;
 
     return AlertDialog(
-      title: const Text('Advanced settings'),
+      title: const Text('Activity retention'),
       content: SizedBox(
         width: 440,
         child: SingleChildScrollView(
@@ -52,6 +52,11 @@ class _AdvancedSettingsDialogState extends State<AdvancedSettingsDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              const Text(
+                'Recent activity · Memory',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 12),
               _limitPicker(
                 label: 'Recent activity records',
                 format: (value) => '${format(value)} records',
@@ -77,6 +82,11 @@ class _AdvancedSettingsDialogState extends State<AdvancedSettingsDialog> {
                 onChanged: (value) => setState(() => _recentMinutes = value),
               ),
               if (snapshot.archiveAvailable) ...[
+                const SizedBox(height: 12),
+                const Text(
+                  'Flagged and blocked · On disk',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
                 const SizedBox(height: 12),
                 _limitPicker(
                   label: 'Saved flagged records',
@@ -113,9 +123,7 @@ class _AdvancedSettingsDialogState extends State<AdvancedSettingsDialog> {
               if (raisesResourceUse) ...[
                 const SizedBox(height: 16),
                 const Text(
-                  'Higher limits use more RAM and can slow searches and refreshes. '
-                  'A larger saved history can also use more disk space. '
-                  'Check that your Mac has enough free memory and storage before applying.',
+                  'Higher limits use more RAM or disk space and may slow the app.',
                 ),
               ],
               if (trimsHistory) ...[
@@ -129,6 +137,18 @@ class _AdvancedSettingsDialogState extends State<AdvancedSettingsDialog> {
         ),
       ),
       actions: [
+        TextButton(
+          onPressed: () => setState(() {
+            _recent = ObservationSnapshot.defaultRecentCapacity;
+            _recentMinutes = ObservationSnapshot.defaultRecentMinutes;
+            if (snapshot.archiveAvailable) {
+              _saved = ObservationSnapshot.defaultArchiveCapacity;
+              _savedDays = ObservationSnapshot.defaultArchiveDays;
+              _savedMiB = ObservationSnapshot.defaultArchiveMiB;
+            }
+          }),
+          child: const Text('Restore defaults'),
+        ),
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: const Text('Cancel'),
@@ -153,6 +173,7 @@ class _AdvancedSettingsDialogState extends State<AdvancedSettingsDialog> {
   }) {
     final choices = {...options, value}.toList()..sort();
     return DropdownButtonFormField<int>(
+      key: ValueKey((label, value)),
       value: value,
       isExpanded: true,
       decoration: InputDecoration(labelText: label),

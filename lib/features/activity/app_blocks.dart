@@ -38,11 +38,11 @@ Future<void> changeAppBlock(
                 Text(
                   ip
                       ? 'Blocks new connections to this exact IP on all ports. Other services sharing the IP may break. Requires the connection filter.'
-                      : 'Covers this exact domain in DNS and when visible to the connection filter, on all ports. Subdomains and other app identifiers are unaffected.',
+                      : 'Blocks only this exact domain for this app when the name is visible.',
                 ),
                 const SizedBox(height: 10),
                 const Text(
-                  'Applies in blocking modes after the next sync. Existing connections can stay open. Remove this rule anytime in Protection.',
+                  'Applies to new connections in blocking modes. Undo in Protection → App blocks.',
                 ),
               ] else
                 const Text(

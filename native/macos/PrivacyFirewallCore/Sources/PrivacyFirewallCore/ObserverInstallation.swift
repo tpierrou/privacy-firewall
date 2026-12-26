@@ -33,7 +33,21 @@ public enum ObserverConfiguration {
 /// no privilege escalation, SIP changes, or replacement of another filter.
 public final class ObserverInstallation: NSObject, OSSystemExtensionRequestDelegate {
   private let lock = NSLock()
-  private var message = "Not installed. Domain observation requires the signed observer build."
+  private var message = ""
+  private var configured: Bool?
+  public var filterConfigured: Bool? { lock.withLock { configured } }
+
+  /// A saved configuration and a running filter are separate states.
+  public func readFilterConfiguration() {
+    let manager = NEFilterManager.shared()
+    manager.loadFromPreferences { [weak self] error in
+      guard let self, error == nil else { return }
+      let ours =
+        manager.providerConfiguration?.filterDataProviderBundleIdentifier
+        == ObserverConfiguration.bundleIdentifier
+      self.lock.withLock { self.configured = ours && manager.isEnabled }
+    }
+  }
   private var request: OSSystemExtensionRequest?
   private var afterActivation: ((Bool) -> Void)?
 
@@ -61,16 +75,24 @@ public final class ObserverInstallation: NSObject, OSSystemExtensionRequestDeleg
 
   public func disable() {
     NEFilterManager.shared().loadFromPreferences { error in
-      guard error == nil,
+      guard error == nil else {
+        self.setStatus("Couldn’t read filter settings. Check System Settings.")
+        return
+      }
+      guard
         NEFilterManager.shared().providerConfiguration?.filterDataProviderBundleIdentifier
           == ObserverConfiguration.bundleIdentifier
-      else { return }
+      else {
+        self.setStatus("Privacy Firewall’s connection filter is off.", configured: false)
+        return
+      }
       NEFilterManager.shared().isEnabled = false
       NEFilterManager.shared().saveToPreferences { [weak self] error in
         self?.setStatus(
           error == nil
-            ? "Observer configuration disabled."
-            : "Could not disable the observer. Use System Settings to turn it off.")
+            ? "Connection filter disabled."
+            : "Couldn’t disable the filter. Check System Settings.",
+          configured: error == nil ? false : nil)
       }
     }
   }
@@ -90,7 +112,12 @@ public final class ObserverInstallation: NSObject, OSSystemExtensionRequestDeleg
       setStatus("macOS requires a restart to finish extension installation.")
       return
     }
-    if let completion { completion(true) } else { configure() }
+    if let completion {
+      setStatus("")
+      completion(true)
+    } else {
+      configure()
+    }
   }
 
   public func request(_ request: OSSystemExtensionRequest, didFailWithError error: Error) {
@@ -133,14 +160,16 @@ public final class ObserverInstallation: NSObject, OSSystemExtensionRequestDeleg
       manager.saveToPreferences { error in
         self?.setStatus(
           error == nil
-            ? "Configuration saved. Start domain observation to verify a live authenticated connection."
-            : "Configuration was not saved. Check System Settings and signing.")
+            ? "Filter saved. Start observation to check it."
+            : "Couldn’t save the filter. Check System Settings.",
+          configured: error == nil ? true : nil)
       }
     }
   }
 
-  private func setStatus(_ value: String) {
+  private func setStatus(_ value: String, configured: Bool? = nil) {
     lock.lock()
+    if let configured { self.configured = configured }
     message = value
     lock.unlock()
   }
