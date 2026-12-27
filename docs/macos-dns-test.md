@@ -43,7 +43,7 @@ In Applications, select a process to review its activity. Open a record for the 
 
 Use a signed, notarized installation with extension version 9 or later. This feature is experimental. The packaged extension needs a live test on each target Mac.
 
-1. With protection stopped, check **Protection → Connection filter**. If it does not say **Configured**, choose **Set up** and approve the filter. Leave **Live IP snapshots** off. Start **Observe only**, then check for **Active** under **Connection filter**. If it stays unavailable, DNS records alone cannot populate transfer totals.
+1. With protection stopped, leave **Live IP snapshots** off. Under **Protection → App connections**, choose **Set up… → Enable in macOS** and approve the filter if prompted. Skip setup if you see **Enabled in macOS**. Start **Observe only** and check for **Active**. If **DNS only** persists, stop and open **Details → Set up again**. DNS alone cannot measure transfers or enforce IP blocks.
 2. Open a new connection, for example with `curl --http1.1 --max-time 10 -o /dev/null https://example.org/`. Inspect **Activity → Connections**. Check the app identity and destination, then allow time for a statistics or close report. Open **Applications → Most data**. Select the app to see app–destination pairs. Missing counters are excluded. Compare repeated requests and look for additional bytes.
 3. For an isolated DNS test, run `dig +time=2 +tries=1 example.org. A`. In Activity open the DNS record attributed to dig, choose **Block for this app** and review the exact pair. Saving a block keeps observation mode unchanged. Repeat the query and check that it still forwards.
 4. Stop, choose **Block & observe** and start. Wait for sync under **Protection → App blocks**. Repeat dig and check for **Refused locally** with an app-specific match. A fresh query from a different app identifier should still forward if no other rule applies. A helper or system resolver can own the lookup instead of the foreground app.
@@ -64,7 +64,7 @@ Only sockets with a matching rule candidate may pause for app identification. If
 
 ## Compare Chrome, Safari, Firefox and a native client
 
-To also capture connections, open **Protection → Connection filter → Set up** while stopped. Approve the connection filter. Leave **Live IP snapshots** off and start **Block & observe**.
+To also capture connections, enable **Protection → App connections** while stopped. Leave **Live IP snapshots** off and start **Block & observe**.
 
 With each browser's normal privacy settings, visit `https://example.com/` as a control, then try the documented analytics endpoint `https://www.google-analytics.com/` during the test. For a native TCP comparison you can use `curl --http1.1 -I --max-time 5 https://www.google-analytics.com/`. The request may reach the destination if that path falls outside coverage. In Activity inspect the **application**, **hostname source**, and **state**. DNS queries, socket attempts, and HTTP requests count different things. Browser helpers or the system resolver may own an event. Where the kernel cannot attribute a query to the current user, the app omits the row.
 

@@ -15,6 +15,21 @@ class TrafficPanel extends StatelessWidget {
   final TrafficSummary summary;
   final bool archived;
 
+  String get _emptyMessage {
+    final s = snapshot;
+    if (archived) return 'No saved connections have transfer totals.';
+    if (s.blockOnly) return 'Block only doesn’t record data usage.';
+    if (s.running && (s.socketsActive || s.mode == 'nettopSnapshot')) {
+      return 'Waiting for an app to send or receive data.';
+    }
+    if (s.dnsAvailable &&
+        s.extensionBundled &&
+        (s.running || s.filterConfigured != true)) {
+      return 'DNS lookups don’t measure data usage. Check Protection → App connections.';
+    }
+    return 'Start observing to see data sent and received by apps.';
+  }
+
   @override
   Widget build(BuildContext context) {
     final total = summary.totals;
@@ -29,11 +44,7 @@ class TrafficPanel extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           if (total.reports == 0)
-            Text(
-              archived
-                  ? 'No saved connections have byte reports.'
-                  : 'No transfer data yet. Use Protection → Connection filter to measure traffic.',
-            )
+            Text(_emptyMessage)
           else ...[
             Wrap(
               spacing: 28,

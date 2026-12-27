@@ -160,7 +160,8 @@ void main() {
         const MaterialApp(home: ActivityDashboardScreen()),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Set up again'), findsOneWidget);
+      expect(find.text('Enabled in macOS'), findsOneWidget);
+      expect(find.text('Set up again'), findsNothing);
 
       Future<void> tap(String label) async {
         final target = find.text(label);
@@ -516,6 +517,58 @@ void main() {
     },
   );
 
+  testWidgets('App connections explains setup before changing macOS settings', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(640, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var configured = false;
+    final actions = <String>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          if (call.method != 'getObservationSnapshot') {
+            actions.add(call.method);
+            configured = call.method == 'activateDomainObserver';
+            return null;
+          }
+          return {
+            ...observationFixture(),
+            'extensionBundled': true,
+            'dnsAvailable': true,
+            'filterConfigured': configured,
+            'installationStatus': '',
+          };
+        });
+    await tester.pumpWidget(const MaterialApp(home: ActivityDashboardScreen()));
+    await tester.pumpAndSettle();
+    Future<void> tap(String label) async {
+      final item = find.text(label);
+      await tester.ensureVisible(item);
+      await tester.pumpAndSettle();
+      await tester.tap(item);
+      await tester.pumpAndSettle();
+    }
+
+    expect(find.text('Optional'), findsOneWidget);
+    await tap('Set up…');
+    expect(find.textContaining('DNS alone'), findsOneWidget);
+    await tap('Not now');
+    expect(actions, isEmpty);
+    await tap('Set up…');
+    await tap('Enable in macOS');
+    expect(actions, ['activateDomainObserver']);
+    expect(find.text('Enabled in macOS'), findsOneWidget);
+    expect(find.text('Active'), findsNothing);
+    expect(find.text('Set up again'), findsNothing);
+    await tap('Details');
+    await tap('Disable filter');
+    expect(actions, ['activateDomainObserver', 'disableDomainObserver']);
+    expect(find.text('Optional'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('block only starts without recording and stops from Activity', (
     tester,
   ) async {
@@ -525,6 +578,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     var active = false;
     var ready = false;
+    var socketsActive = false;
     final actions = <MethodCall>[];
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
@@ -542,6 +596,8 @@ void main() {
             'dnsBlockingEnabled': active,
             'blockOnly': active,
             'dnsReady': ready,
+            'socketsActive': socketsActive,
+            'filterConfigured': true,
           };
         });
     await tester.pumpWidget(const MaterialApp(home: ActivityDashboardScreen()));
@@ -566,6 +622,21 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
     expect(find.text('Blocking only'), findsOneWidget);
+    expect(find.text('DNS only'), findsOneWidget);
+    expect(find.textContaining('IP blocks are inactive'), findsOneWidget);
+    socketsActive = true;
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(find.text('Active'), findsOneWidget);
+    expect(find.textContaining('without logging activity'), findsOneWidget);
+    await tester.ensureVisible(find.text('Details'));
+    await tester.tap(find.text('Details'));
+    await tester.pumpAndSettle();
+    expect(find.text('Disable filter'), findsNothing);
+    expect(find.text('Set up again'), findsNothing);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    expect(actions, hasLength(1));
     await tester.tap(find.text('Activity'));
     await tester.pumpAndSettle();
     expect(
@@ -603,6 +674,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Live IP snapshots'));
     await tester.pumpAndSettle();
+    expect(find.text('Not in use'), findsOneWidget);
+    expect(find.text('Set up…'), findsNothing);
     await tester.ensureVisible(find.text('Start'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Start'));

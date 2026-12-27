@@ -73,7 +73,7 @@ This test does not install or validate the signed domain observer.
 
 ## Dashboard views
 
-- **Protection** starts or stops observation. The signed build also offers blocking modes, list settings and the optional connection filter.
+- **Protection** starts or stops observation. The signed build also offers blocking modes, list settings and the optional **App connections** filter.
 - **Overview** shows a timeline, counts by category and the apps with the most flagged or blocked records.
 - **Activity** lets you search, filter and inspect individual records. Clearing activity erases both recent and saved history.
 - **Destinations** groups records by domain or IP address, or by flag label.
@@ -100,7 +100,7 @@ saved, tracking-success score, or sensor-data transmission is inferred.
 - The app stops its sampler/XPC client at termination. The extension retains
   records only for users with an authenticated connected client; disconnecting
   the last client removes that user's records. The pass-through configuration
-  may remain installed; use **Disable our observer configuration** to turn it off.
+  may remain installed; use **Protection → App connections → Details → Disable filter** to turn it off.
 
 ## Signed hostname observer
 
@@ -165,7 +165,7 @@ The notarization service receives the submitted application binary, not dashboar
 connection history. Keep signing credentials in your keychain, outside this repo.
 
 After notarization succeeds, copy the resulting app into `/Applications` yourself, launch it, open
-**Protection → Connection filter → Set up** if the optional filter is not configured. Complete normal macOS prompts yourself;
+**Protection → App connections → Set up… → Enable in macOS** if the optional filter is not configured. Complete normal macOS prompts yourself;
 do not disable SIP/Gatekeeper or use undocumented development workarounds.
 Then choose **Observe only**, leave **Live IP snapshots** off and click **Start**. A saved/enabled
 configuration alone does not establish health: the UI requires an authenticated

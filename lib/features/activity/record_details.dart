@@ -33,7 +33,7 @@ Future<RecordAction?> showRecordDetails(
     if (row.aliasTarget != null) 'DNS alias': row.aliasTarget!,
     'Source': switch (row.source) {
       'dnsProxy' => 'Local DNS proxy',
-      'networkExtension' => 'Connection filter',
+      'networkExtension' => 'App connections (macOS network filter)',
       _ => 'IP snapshot',
     },
     'First seen': clockLabel(row.firstSeen, seconds: true),
@@ -84,7 +84,11 @@ Future<RecordAction?> showRecordDetails(
                   style: TextStyle(color: muted),
                 ),
               if (row.source == 'nettopSnapshot')
-                const Text('Use the connection filter for app blocks.')
+                Text(
+                  snapshot.dnsAvailable
+                      ? 'To block an IP for one app, use Protection → App connections instead of Live IP snapshots.'
+                      : 'IP snapshots can’t block connections.',
+                )
               else if (row.appIdentifier == null)
                 const Text('An app block requires an identified app.'),
               if (row.destination == 'example.com')

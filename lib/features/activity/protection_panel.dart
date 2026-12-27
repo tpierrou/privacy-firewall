@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../domain/activity/observation_snapshot.dart';
 import 'activity_controller.dart';
 import 'app_blocks.dart';
+import 'app_connections_panel.dart';
 import 'blocklist_dialog.dart';
 import 'insight_panels.dart';
 
@@ -102,7 +103,12 @@ class ProtectionPanel extends StatelessWidget {
             AppBlocksPanel(snapshot: s, controller: controller),
           ],
           const SizedBox(height: 12),
-          _connectionFilter(),
+          AppConnectionsPanel(
+            snapshot: s,
+            controller: controller,
+            usesIP: usesIP,
+            blockOnly: mode == ProtectionMode.blockOnly,
+          ),
           const SizedBox(height: 12),
         ],
         _advancedOptions(),
@@ -363,53 +369,6 @@ class ProtectionPanel extends StatelessWidget {
     );
   }
 
-  Widget _connectionFilter() {
-    final s = snapshot;
-    final message = s.installationStatus;
-    final configured = s.filterConfigured == true;
-    final description = usesIP
-        ? 'Turn off Live IP snapshots to use the filter.'
-        : s.running
-        ? s.socketsActive
-              ? 'Active · Per-app connections and IP rules'
-              : !s.dnsReady
-              ? 'Checking filter status…'
-              : 'DNS only · Stop to set up the filter.'
-        : configured
-        ? 'Configured · Measures data usage when observing.'
-        : 'Optional · See data usage and block IPs per app.';
-    return InsightPanel(
-      padding: 8,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          ListTile(
-            leading: const Icon(Icons.swap_vert, color: forest),
-            title: const Text(
-              'Connection filter',
-              style: TextStyle(fontWeight: FontWeight.bold),
-            ),
-            subtitle: Text(description),
-            trailing: !s.canStop && !usesIP
-                ? OutlinedButton(
-                    onPressed: locked ? null : controller.activate,
-                    child: Text(configured ? 'Set up again' : 'Set up'),
-                  )
-                : null,
-          ),
-          if (message.isNotEmpty && !s.running && !s.dnsBusy)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Semantics(
-                liveRegion: true,
-                child: Text(message, style: const TextStyle(color: muted)),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
   Widget _advancedOptions() {
     final s = snapshot;
     return InsightPanel(
@@ -436,16 +395,6 @@ class ProtectionPanel extends StatelessWidget {
                   ? null
                   : onIPChanged,
             ),
-            if (s.filterConfigured != false)
-              ListTile(
-                title: const Text('Disable connection filter'),
-                subtitle: const Text(
-                  'Keep DNS rules. Stop measuring individual connections.',
-                ),
-                enabled: !locked,
-                onTap: locked ? null : controller.disableObserver,
-                trailing: const Icon(Icons.power_settings_new),
-              ),
             if (s.lists.available)
               ListTile(
                 title: const Text('Check for list updates'),
