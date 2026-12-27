@@ -37,7 +37,7 @@ Future<void> changeAppBlock(
               if (enabled) ...[
                 Text(
                   ip
-                      ? 'Blocks new connections to this exact IP on all ports. Other services sharing the IP may break. Requires the connection filter.'
+                      ? 'Blocks new connections to this exact IP on all ports. Other services sharing the IP may break. Requires App connections in Protection.'
                       : 'Blocks only this exact domain for this app when the name is visible.',
                 ),
                 const SizedBox(height: 10),
@@ -104,8 +104,8 @@ class AppBlocksPanel extends StatelessWidget {
               : s.appBlocksPending || !s.dnsReady
               ? 'Waiting for sync'
               : s.socketsActive
-              ? 'Synced · DNS and connection filter'
-              : 'DNS only · IP blocks need the connection filter',
+              ? 'Synced · Domain and IP rules'
+              : 'DNS only · IP blocks need App connections',
         ),
         children: [
           for (final rule in s.appBlocks)
