@@ -1,0 +1,65 @@
+name: Security checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '17 4 * * 2'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: Semgrep
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch the community rules separately from the application
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: semgrep/semgrep-rules
+          ref: bcee624f7732fd29d7fea9a3256a4aa9d3a9bbe3
+          path: community-rules
+          persist-credentials: false
+      - name: Scan offline with Semgrep Community Edition
+        run: |
+          mv community-rules "$RUNNER_TEMP/rules"
+          docker run --rm --network none --workdir /src \
+            --volume "$GITHUB_WORKSPACE:/src:ro" \
+            --volume "$RUNNER_TEMP/rules:/rules:ro" \
+            --entrypoint semgrep \
+            semgrep/semgrep:1.190.0@sha256:7addb2e70ff1a67e571b3b5ace219c6148b3cb0ba533008a6e1cf5d6ef164402 \
+            scan --metrics=off --disable-version-check --no-git-ignore \
+            --config /rules/swift --config /rules/kotlin --config /rules/python \
+            --config /rules/bash --config /rules/yaml/github-actions --config /rules/generic \
+            --sarif . > "$RUNNER_TEMP/semgrep.sarif"
+      # This standalone uploader publishes Semgrep results without running CodeQL.
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: ${{ runner.temp }}/semgrep.sarif
+          category: semgrep
+
+  flutter:
+    name: Flutter analysis and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: '3.32.8'
+      - run: flutter --suppress-analytics pub get --enforce-lockfile
+      - run: flutter --suppress-analytics analyze --no-pub
+      - run: flutter --suppress-analytics test --no-pub
