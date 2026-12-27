@@ -57,6 +57,6 @@ The host and extension verify signatures independently. The host checks the sche
 
 ## Distribution review
 
-[HaGeZi Pro](https://github.com/hagezi/dns-blocklists#disclaimer) and [AdGuard DNS Filter](https://github.com/AdguardTeam/AdGuardSDNSFilter/blob/master/LICENSE) publish their lists under GPLv3. Commercial distribution is permitted under the license conditions. Preserve notices, attribution, modification dates, license texts and corresponding source access. Review upstream rights and compatibility with the final app license before shipping. This integration does not select a license for the application's own code.
+[HaGeZi Pro](https://github.com/hagezi/dns-blocklists#disclaimer) and [AdGuard DNS Filter](https://github.com/AdguardTeam/AdGuardSDNSFilter/blob/master/LICENSE) publish their lists under GPLv3. Commercial distribution is permitted under the license conditions. Preserve notices, attribution, modification dates, license texts and corresponding source access. The [application license](../LICENSE) does not apply to these lists, the merged index or their GPL corresponding source. Preserve that separation in downloads and updates. See [NOTICE.md](../NOTICE.md) for the licensing boundary.
 
 The app includes the original list inputs, license texts, compiler, manifest and modification notice under `Contents/Resources/Blocklists/Sources`. The California CSV is excluded. Review [California's terms](https://www.ca.gov/legal/conditions-of-use/) and any third-party rights before redistributing registry material.

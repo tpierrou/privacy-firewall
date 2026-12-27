@@ -118,6 +118,9 @@ for task_component in host observer; do
   /usr/libexec/PlistBuddy -c "Add :com.apple.security.application-groups:0 string $task_app_group" "$task_temp/$task_component.entitlements"
 done
 
+# Keep the application license separate from the blocklist licenses.
+install -m 644 "$task_root/LICENSE" "$task_root/NOTICE.md" "$task_app/Contents/Resources/"
+
 # Ship the original GPL inputs, compiler and notices alongside the derived index.
 mkdir -p "$task_app/Contents/Resources/Blocklists" "$task_extension/Contents/Resources"
 chmod 755 "$task_extension/Contents/Resources" "$task_app/Contents/Resources/Blocklists"

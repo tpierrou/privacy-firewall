@@ -1,6 +1,6 @@
 # Privacy Firewall
 
-An open-source-oriented, local-first privacy firewall project.
+A local-first privacy firewall with source available for noncommercial use.
 
 ## macOS: start here
 
@@ -133,9 +133,14 @@ docs/
   macos-foundation.md          desktop scope, run, and verification guide
 ```
 
-## Licensing status
+## License
 
-No final open-source license has been selected yet. Do not assume redistribution
-rights from the public visibility of this source. MPL-2.0 remains a candidate,
-but App Store distribution, commercial use, contributor policy, and dataset
-licenses should be reviewed before choosing it.
+Privacy Firewall's original application code is available under the
+[PolyForm Noncommercial License 1.0.0](LICENSE). You can inspect, use,
+modify and share it for noncommercial purposes under those terms.
+For commercial use outside the license, obtain separate permission.
+
+HaGeZi Multi PRO, AdGuard DNS Filter and the merged DNS index retain
+[GPLv3 terms](docs/blocklists.md#distribution-review). The application's
+noncommercial restriction does not apply to that data. See [NOTICE.md](NOTICE.md)
+for the scope of each license.
