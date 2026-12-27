@@ -36,6 +36,19 @@ Current instructions: [observation guide](docs/macos-observation.md),
 [flag sources](docs/flag-sources.md), and [code-review index](docs/macos-code-review.md).
 The foundation guide is the historical October milestone, not the current feature list.
 
+## Before your first commit
+
+Run these commands from the repository root on each Mac where you develop.
+
+```sh
+brew install betterleaks pre-commit
+pre-commit install --install-hooks
+```
+
+The hook checks staged changes for secrets. To scan the full local Git history, run
+`betterleaks git . --redact`. If a real credential was committed, revoke or rotate
+it at the provider before removing it from the code.
+
 ## Existing iOS proof of concept
 
 The current milestone deliberately proves a narrow claim: a normal, unmanaged
