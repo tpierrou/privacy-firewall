@@ -21,6 +21,10 @@ MAX_INPUT = 980_000
 MAX_RESPONSE = 128_000
 
 
+class IncompleteReview(ValueError):
+    """Only fixed, non-sensitive diagnostic messages belong in this exception."""
+
+
 def build_request(data):
     files = list(data["files"].items())
     split = len(files) // 2
@@ -38,9 +42,11 @@ def build_request(data):
     evidence = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     size = len(policy.encode()) + len(evidence.encode())
     if size > MAX_INPUT:
-        raise ValueError("Full prompt exceeds budget")
+        raise IncompleteReview("Full prompt exceeds the input budget")
     body = {
-        "model": "ci-review", "stream": False, "max_tokens": 4096,
+        # Reasoning and the final JSON share this allowance on Gemini.
+        "model": "ci-review", "stream": False, "max_tokens": 8192,
+        "reasoning_effort": "low",
         "response_format": {"type": "json_object"},
         "messages": [
             {"role": "system", "content": policy},
@@ -52,48 +58,50 @@ def build_request(data):
 
 def request(host, key, body):
     if not re.fullmatch(r"[a-z0-9-]+\.[a-z0-9-]+\.ts\.net", host) or not key:
-        raise ValueError("Invalid gateway configuration")
+        raise IncompleteReview("Invalid gateway configuration")
     with closing(http.client.HTTPSConnection(host, timeout=180)) as client:
         client.connect()
         peer = ipaddress.ip_address(client.sock.getpeername()[0])
         if not any(peer in ipaddress.ip_network(net) for net in ("100.64.0.0/10", "fd7a:115c:a1e0::/48")):
-            raise ValueError("Unexpected peer")
+            raise IncompleteReview("Unexpected gateway address")
         client.request("POST", "/v1/chat/completions", body,
                        {"Authorization": "Bearer " + key, "Content-Type": "application/json"})
         response = client.getresponse()
         if response.status != 200:
             print(f"Gateway returned HTTP {response.status}.")
-            raise ValueError("Review unavailable")
+            raise IncompleteReview("Review unavailable")
         raw = response.read(MAX_RESPONSE + 1)
         if len(raw) > MAX_RESPONSE:
-            raise ValueError("Oversized response")
+            raise IncompleteReview("Oversized response")
         return json.loads(raw)
 
 
 def decode(response, receipts, size):
     choice = response["choices"][0]
     message = choice["message"]
+    if choice["finish_reason"] == "length":
+        raise IncompleteReview("Model exhausted its output allowance")
     if choice["finish_reason"] != "stop" or message.get("tool_calls") or message.get("refusal"):
-        raise ValueError("Incomplete response")
+        raise IncompleteReview("Model did not complete a text review")
     # A coarse truncation check for this codebase, not an exact tokenizer.
     tokens = response["usage"]["prompt_tokens"]
     if type(tokens) is not int or tokens < size // 6:
-        raise ValueError("Unexpectedly small input")
+        raise IncompleteReview("Unexpectedly small input")
     print(f"Gateway reported {tokens} input tokens for {size} prompt bytes.")
     result = json.loads(message["content"])
     if result["receipts"] != receipts or result["complete"] is not True:
-        raise ValueError("Missing context")
+        raise IncompleteReview("Missing context markers or incomplete coverage")
     findings = result["findings"]
     if not isinstance(findings, list) or len(findings) > 8:
-        raise ValueError("Invalid finding count")
+        raise IncompleteReview("Invalid finding count")
     return findings
 
 
 def prose(value):
     if not isinstance(value, str) or not value.strip() or len(value) > 400 or not value.isprintable():
-        raise ValueError("Invalid finding text")
+        raise IncompleteReview("Invalid finding text")
     if re.search(r"@|://|www\.|<!--", value, re.I):
-        raise ValueError("Unexpected link or mention")
+        raise IncompleteReview("Unexpected link or mention")
     # Model text is always an indented code block, never Markdown or HTML.
     return "\n".join("    " + line for line in textwrap.wrap(value, width=88))
 
@@ -108,9 +116,9 @@ def render(data, findings):
         severity, path = item["severity"], item["path"]
         side, line = item["side"], item["line"]
         if severity not in SEVERITY or side not in ("added", "removed") or type(line) is not int:
-            raise ValueError("Invalid finding")
+            raise IncompleteReview("Invalid finding")
         if not any(n == line for n, _ in data["changes"][path][side]):
-            raise ValueError("Not a changed line")
+            raise IncompleteReview("Not a changed line")
         sha = data["commit"] if side == "added" else data["base"]
         url = f"{REPO}/blob/{sha}/{quote(path)}#L{line}"
         lines.append(f"**{severity.upper()}** · [`{path}:{line}`]({url}) ({side})")
@@ -133,6 +141,8 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except IncompleteReview as error:
+        raise SystemExit(f"Review incomplete. {error}.") from None
     except (OSError, ValueError, KeyError, TypeError, IndexError, RecursionError,
             http.client.HTTPException, subprocess.SubprocessError) as error:
         raise SystemExit(f"Review incomplete ({type(error).__name__}). No model text logged.") from None
