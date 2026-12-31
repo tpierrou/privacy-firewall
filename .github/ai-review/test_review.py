@@ -39,6 +39,8 @@ class ReviewTests(unittest.TestCase):
         system, user = body["messages"]
         self.assertNotIn(injection, system["content"])
         self.assertNotIn("tools", body)
+        self.assertEqual(body["reasoning_effort"], "low")
+        self.assertEqual(body["max_tokens"], 8192)
         evidence = json.loads(user["content"])
         self.assertEqual(evidence["files_1"] | evidence["files_2"], data["files"])
         self.assertEqual(receipts, [evidence[k] for k in ("start", "middle", "end")])
@@ -60,9 +62,11 @@ class ReviewTests(unittest.TestCase):
             choice["message"]["content"] = json.dumps({**answer, key: value})
             with self.assertRaises(ValueError):
                 review.decode(response, receipt, 900)
-        choice["finish_reason"] = "length"
-        with self.assertRaises(ValueError):
-            review.decode(response, receipt, 900)
+
+    def test_reasoning_exhaustion_is_never_an_empty_review(self):
+        response = {"choices": [{"finish_reason": "length", "message": {"content": "partial"}}]}
+        with self.assertRaisesRegex(review.IncompleteReview, "output allowance"):
+            review.decode(response, [], 900)
 
     @patch.object(review, "scan")
     def test_bound_and_validate_untrusted_findings(self, scanner):
