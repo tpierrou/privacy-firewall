@@ -4,11 +4,13 @@ import difflib
 import json
 import os
 import re
+import secrets
 import subprocess
 from pathlib import Path, PurePosixPath
 
 MAX_BYTES = 1_500_000
 MAX_FILES = 2_000
+PROJECT_DOCS = {"README.md", "docs/privacy-architecture.md"}
 TEXT = {
     ".dart", ".swift", ".kt", ".kts", ".gradle", ".java", ".py", ".sh", ".md",
     ".yaml", ".yml", ".xml", ".plist", ".entitlements", ".json", ".pbxproj",
@@ -108,6 +110,33 @@ def screened_payload(commit, base=None):
     return payload
 
 
+def evidence(data, *, security=False):
+    """Partition an already screened snapshot and mark the required inputs."""
+    files = list(data["files"].items())
+    split = len(files) // 2
+    receipts = [secrets.token_hex(5) for _ in range(3)]
+    diff = data["changes"]
+    if security:
+        if not diff or not PROJECT_DOCS <= data["files"].keys():
+            raise ValueError("Missing security review context")
+        for path, change in diff.items():
+            if change["added"] and path not in data["files"]:
+                raise ValueError("Missing changed source")
+        # Preserve the shared snapshot for the general reviewer.
+        diff = {path: dict(change, receipt=secrets.token_hex(5)) for path, change in diff.items()}
+        receipts.extend(change["receipt"] for change in diff.values())
+    payload = {
+        "start": receipts[0],
+        "files_1": dict(files[:split]),
+        "middle": receipts[1],
+        "files_2": dict(files[split:]),
+        "images_omitted": data["images_omitted"],
+        "changes": diff,
+        "end": receipts[2],
+    }
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":")), receipts
+
+
 def prepare():
     number, head = os.environ["PR_NUMBER"], os.environ["PR_HEAD"]
     if not re.fullmatch(r"[1-9][0-9]*", number) or not re.fullmatch(r"[a-f0-9]{40}", head):
@@ -121,7 +150,7 @@ def prepare():
     base = git("merge-base", "HEAD", head).decode().strip()
     payload = screened_payload(head, base)
     data = json.loads(payload)
-    if not {"README.md", "docs/privacy-architecture.md"} <= data["files"].keys():
+    if not PROJECT_DOCS <= data["files"].keys():
         raise ValueError("Missing project documentation")
     print(f"Screened {len(data['files'])} text files and {len(data['changes'])} changed paths.")
     return payload

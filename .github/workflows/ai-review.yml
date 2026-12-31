@@ -7,6 +7,9 @@ on:
 
 permissions: {}
 
+env:
+  AI_SECURITY_REVIEW: ${{ vars.AI_SECURITY_REVIEW }}
+
 concurrency:
   group: ai-review-${{ github.event.number }}
   cancel-in-progress: false
@@ -24,13 +27,14 @@ jobs:
       !startsWith(github.head_ref, 'dependabot/')
     environment: ai-review
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 12
     continue-on-error: true
     permissions:
       contents: read
       id-token: write
     outputs:
       report: ${{ steps.model.outputs.report }}
+      security: ${{ steps.security.outputs.report }}
     steps:
       # pull_request_target uses the trusted default branch. Never check out the PR.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -64,12 +68,24 @@ jobs:
           timeout: 45s
           retry: '1'
       - run: sudo tailscale set --accept-routes=false
+        id: ready
       - name: Request a full-context review
         id: model
+        timeout-minutes: 4
         env:
           GATEWAY: ${{ secrets.OMNIROUTE_HOST }}
           CI_KEY: ${{ secrets.OMNIROUTE_API_KEY }}
         run: python3 -E -s -B .github/ai-review/review.py
+      - name: Check security and privacy contracts
+        id: security
+        if: >-
+          !cancelled() && steps.ready.outcome == 'success' &&
+          env.AI_SECURITY_REVIEW == 'true'
+        timeout-minutes: 4
+        env:
+          GATEWAY: ${{ secrets.OMNIROUTE_HOST }}
+          CI_KEY: ${{ secrets.OMNIROUTE_API_KEY }}
+        run: python3 -E -s -B .github/ai-review/review.py --security
 
   comment:
     needs: review
@@ -96,4 +112,5 @@ jobs:
           PR_NUMBER: ${{ github.event.number }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           REPORT: ${{ needs.review.outputs.report }}
+          SECURITY_REPORT: ${{ needs.review.outputs.security }}
         run: python3 -I .github/ai-review/publish.py

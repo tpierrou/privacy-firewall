@@ -36,6 +36,15 @@ def previous(number):
         page += 1
 
 
+def advisory():
+    general = json.loads(os.environ.get("REPORT") or "null") or INCOMPLETE
+    if os.environ.get("AI_SECURITY_REVIEW", "").lower() != "true":
+        return general
+    security = json.loads(os.environ.get("SECURITY_REPORT") or "null") or INCOMPLETE
+    return (f"### General review\n\n{general}\n\n"
+            f"### Security and privacy contracts\n\n{security}")
+
+
 def publish(number, head, report):
     if not re.fullmatch(r"[1-9][0-9]*", number) or not re.fullmatch(r"[a-f0-9]{40}", head):
         raise ValueError("Invalid event")
@@ -56,5 +65,4 @@ def publish(number, head, report):
 
 
 if __name__ == "__main__":
-    report = os.environ.get("REPORT")
-    publish(os.environ["PR_NUMBER"], os.environ["PR_HEAD"], json.loads(report) if report else "")
+    publish(os.environ["PR_NUMBER"], os.environ["PR_HEAD"], advisory())
