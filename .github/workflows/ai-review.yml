@@ -1,0 +1,100 @@
+name: Advisory AI review
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions: {}
+
+concurrency:
+  group: ai-review-${{ github.event.number }}
+  cancel-in-progress: false
+
+jobs:
+  review:
+    if: >-
+      github.repository == 'tpierrou/privacy-firewall' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/main' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.actor_id == github.repository_owner_id &&
+      !github.event.pull_request.draft &&
+      !startsWith(github.head_ref, 'dependabot/')
+    environment: ai-review
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    continue-on-error: true
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      report: ${{ steps.model.outputs.report }}
+    steps:
+      # pull_request_target uses the trusted default branch. Never check out the PR.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install pinned secret scanner
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --max-time 60 -o scanner.tgz https://github.com/betterleaks/betterleaks/releases/download/v2.0.3/betterleaks_2.0.3_linux_x64.tar.gz
+          echo '08300905d9c526a19712779ba05084a734ed9fdcc633da72a8ec4a708a6ba2ac  scanner.tgz' | sha256sum --check
+          mkdir scanner
+          tar -xzf scanner.tgz -C scanner betterleaks
+          echo "$RUNNER_TEMP/scanner" >> "$GITHUB_PATH"
+      - name: Screen PR objects and changes before connecting
+        env:
+          PR_NUMBER: ${{ github.event.number }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python3 -I .github/ai-review/context.py
+      - name: Join over GitHub OIDC
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-client-id: ${{ secrets.TS_REVIEW_CLIENT_ID }}
+          audience: ${{ secrets.TS_REVIEW_AUDIENCE }}
+          tags: tag:privacy-firewall-ci
+          version: 1.106.6
+          sha256sum: c5913f5e0ffe507759df6bdc318c6668b808dd798dd48ccdb085403c3b702eb7
+          args: --shields-up
+          use-cache: 'false'
+          log-mode: quiet
+          timeout: 45s
+          retry: '1'
+      - run: sudo tailscale set --accept-routes=false
+      - name: Request a full-context review
+        id: model
+        env:
+          GATEWAY: ${{ secrets.OMNIROUTE_HOST }}
+          CI_KEY: ${{ secrets.OMNIROUTE_API_KEY }}
+        run: python3 -E -s -B .github/ai-review/review.py
+
+  comment:
+    needs: review
+    if: >-
+      always() && !cancelled() && needs.review.result != 'skipped' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    continue-on-error: true
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/ai-review
+      - name: Update the advisory for the current head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.number }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          REPORT: ${{ needs.review.outputs.report }}
+        run: python3 -I .github/ai-review/publish.py
