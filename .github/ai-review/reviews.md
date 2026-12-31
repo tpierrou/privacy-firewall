@@ -44,7 +44,7 @@ author details, commit messages, build output and local files are excluded.
    failures, incomplete responses or invalid findings produce an incomplete
    advisory. The renderer accepts only changed lines, validates severity and
    text, scans the report and keeps model prose in literal blocks.
-5. A separate [publisher](publish.py) with issue comment access and no
+5. A separate [publisher](publish.py) with pull request write access and no
    gateway credentials checks the current PR head, then creates or edits the
    bot's marked comment. It has no merge permission. A publishing failure may
    leave an older comment. Check the revision shown in the comment.
@@ -60,6 +60,18 @@ Use event `pull_request_target`, ref `refs/heads/main` and the exact workflow
 ref `tpierrou/privacy-firewall/.github/workflows/ai-review.yml@refs/heads/main`.
 Set `TS_REVIEW_CLIENT_ID` and `TS_REVIEW_AUDIENCE` on the environment. Avoid
 wildcards and keep the manual connectivity identity separate.
+
+GitHub blocks this event by default on public repositories. Limit the
+[Actions policy](https://docs.github.com/en/rest/actions/policies) to the exact
+path `.github/workflows/ai-review.yml`, with only the owner user ID and the
+`pull_request_target` event allowed. Other workflows need no exception.
+Keep repository contents read-only for the publisher. A future collaborator
+requires explicit review of the workflow, policy and federated identity.
+
+Keep long-context routes first in `ci-review`. The current snapshot is too
+large for the smaller Groq routes. The two Gemini routes share a provider
+and may encounter simultaneous quota limits. Check provider free-tier status
+and token limits before changing routes.
 
 From a trusted checkout, run the offline tests and context preflight with
 Python 3.12 and Betterleaks 2.0.3 on PATH. The preflight uses committed HEAD
