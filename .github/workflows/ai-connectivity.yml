@@ -1,0 +1,92 @@
+name: Private AI connectivity
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ai-connectivity
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: >-
+      github.repository == 'tpierrou/privacy-firewall' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor_id == github.repository_owner_id
+    environment: ai-review
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+    steps:
+      # No checkout, PR input, or provider request. Tailscale logs out in its post step.
+      - name: Join the private network with GitHub OIDC
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-client-id: ${{ secrets.TS_CLIENT_ID }}
+          audience: ${{ secrets.TS_AUDIENCE }}
+          tags: tag:privacy-firewall-ci
+          version: 1.106.6
+          sha256sum: c5913f5e0ffe507759df6bdc318c6668b808dd798dd48ccdb085403c3b702eb7
+          args: --shields-up --accept-routes=false
+          use-cache: 'false'
+          log-mode: quiet
+          timeout: 45s
+          retry: '1'
+      - name: Verify the private gateway and CI key
+        env:
+          GATEWAY: ${{ secrets.OMNIROUTE_HOST }}
+          CI_KEY: ${{ secrets.OMNIROUTE_API_KEY }}
+        run: |
+          python3 -I - <<'PY'
+          import http.client
+          import ipaddress
+          import json
+          import os
+          import re
+          import socket
+          import sys
+          from contextlib import closing
+
+          host = os.environ["GATEWAY"]
+          key = os.environ["CI_KEY"]
+          if not re.fullmatch(r"[a-z0-9-]+\.[a-z0-9-]+\.ts\.net", host) or not key:
+              sys.exit("Missing or invalid gateway configuration.")
+
+          def check(path, expected, authenticated=True):
+              headers = {"Authorization": "Bearer " + key} if authenticated else {}
+              with closing(http.client.HTTPSConnection(host, timeout=20)) as client:
+                  client.connect()
+                  peer = ipaddress.ip_address(client.sock.getpeername()[0])
+                  if peer not in ipaddress.ip_network("100.64.0.0/10") and peer not in ipaddress.ip_network("fd7a:115c:a1e0::/48"):
+                      sys.exit("Unexpected destination. No credential sent.")
+                  client.request("GET", path, headers=headers)
+                  response = client.getresponse()
+                  if response.status != expected:
+                      sys.exit(f"{path} returned HTTP {response.status}, expected {expected}.")
+                  if expected == 200:
+                      return json.loads(response.read(262144))["data"]
+                  return peer
+
+          def check_isolation(peer):
+              # Only test the verified gateway. Never send credentials on these ports.
+              for port in (22, 20128):
+                  try:
+                      with socket.create_connection((str(peer), port), timeout=4):
+                          sys.exit(f"Unexpected access to TCP {port}. Check tailnet grants.")
+                  except (TimeoutError, ConnectionRefusedError):
+                      pass
+
+          try:
+              peer = check("/v1/models", 401, authenticated=False)
+              check_isolation(peer)
+              check("/api/keys", 403)
+              models = check("/v1/models", 200)
+              if {item["id"] for item in models} != {"ci-review", "ci-security"}:
+                  sys.exit("Unexpected CI model catalog. Check the key restrictions.")
+          except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
+              sys.exit("Private gateway unreachable or invalid response. Check DNS, TLS and grants.")
+          print("Private HTTPS and restricted catalog verified. SSH and direct backend unreachable.")
+          PY
