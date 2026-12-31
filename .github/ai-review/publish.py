@@ -19,7 +19,7 @@ def github(path, method="GET", body=None):
         conn.request(method, f"/repos/{REPO}/{path}", json.dumps(body) if body else None, headers)
         response = conn.getresponse()
         if response.status not in (200, 201):
-            raise SystemExit(f"GitHub API returned HTTP {response.status}")
+            raise SystemExit(f"GitHub {method} {path} returned HTTP {response.status}")
         return json.load(response)
 
 
