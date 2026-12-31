@@ -1,18 +1,18 @@
 """Submit one screened snapshot to OmniRoute and render a bounded advisory."""
 
+import argparse
 import http.client
 import ipaddress
 import json
 import os
 import re
-import secrets
 import subprocess
 import textwrap
 from contextlib import closing
 from pathlib import Path
 from urllib.parse import quote
 
-from context import scan
+from context import evidence, scan
 
 ROOT = Path(__file__).parent
 REPO = "https://github.com/tpierrou/privacy-firewall"
@@ -25,32 +25,21 @@ class IncompleteReview(ValueError):
     """Only fixed, non-sensitive diagnostic messages belong in this exception."""
 
 
-def build_request(data):
-    files = list(data["files"].items())
-    split = len(files) // 2
-    receipts = [secrets.token_hex(5) for _ in range(3)]
-    payload = {
-        "start": receipts[0],
-        "files_1": dict(files[:split]),
-        "middle": receipts[1],
-        "files_2": dict(files[split:]),
-        "images_omitted": data["images_omitted"],
-        "changes": data["changes"],
-        "end": receipts[2],
-    }
-    policy = (ROOT / "instructions.md").read_text(encoding="utf-8")
-    evidence = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    size = len(policy.encode()) + len(evidence.encode())
+def build_request(data, *, security=False):
+    model, instructions = ("ci-security", "privacy.md") if security else ("ci-review", "instructions.md")
+    policy = (ROOT / instructions).read_text(encoding="utf-8")
+    content, receipts = evidence(data, security=security)
+    size = len(policy.encode()) + len(content.encode())
     if size > MAX_INPUT:
         raise IncompleteReview("Full prompt exceeds the input budget")
     body = {
         # Reasoning and the final JSON share this allowance on Gemini.
-        "model": "ci-review", "stream": False, "max_tokens": 8192,
+        "model": model, "stream": False, "max_tokens": 8192,
         "reasoning_effort": "low",
         "response_format": {"type": "json_object"},
         "messages": [
             {"role": "system", "content": policy},
-            {"role": "user", "content": evidence},
+            {"role": "user", "content": content},
         ],
     }
     return json.dumps(body, ensure_ascii=False).encode(), receipts, size
@@ -81,7 +70,9 @@ def decode(response, receipts, size):
     message = choice["message"]
     if choice["finish_reason"] == "length":
         raise IncompleteReview("Model exhausted its output allowance")
-    if choice["finish_reason"] != "stop" or message.get("tool_calls") or message.get("refusal"):
+    if choice["finish_reason"] != "stop" or any(
+        message.get(key) for key in ("tool_calls", "function_call", "refusal")
+    ):
         raise IncompleteReview("Model did not complete a text review")
     # A coarse truncation check for this codebase, not an exact tokenizer.
     tokens = response["usage"]["prompt_tokens"]
@@ -112,6 +103,7 @@ def render(data, findings):
     lines = [f"Submitted **{count} text files** and the PR changes. Omitted {images} PNG images."]
     if not findings:
         lines.append("No actionable findings reported. This is not a security guarantee.")
+    seen = set()
     for item in findings:
         severity, path = item["severity"], item["path"]
         side, line = item["side"], item["line"]
@@ -119,19 +111,27 @@ def render(data, findings):
             raise IncompleteReview("Invalid finding")
         if not any(n == line for n, _ in data["changes"][path][side]):
             raise IncompleteReview("Not a changed line")
+        issue, fix = prose(item["issue"]), prose(item["fix"])
+        key = (path, side, line, issue.casefold())
+        if key in seen:
+            continue
+        seen.add(key)
         sha = data["commit"] if side == "added" else data["base"]
         url = f"{REPO}/blob/{sha}/{quote(path)}#L{line}"
         lines.append(f"**{severity.upper()}** · [`{path}:{line}`]({url}) ({side})")
-        lines.append(prose(item["issue"]))
-        lines.append("Suggested fix\n\n" + prose(item["fix"]))
+        lines.append(issue)
+        lines.append("Suggested fix\n\n" + fix)
     report = "\n\n".join(lines)
     scan(report.encode())
     return report
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--security", action="store_true", help="Check security and privacy contracts")
+    args = parser.parse_args()
     data = json.loads(Path(os.environ["RUNNER_TEMP"], "review.json").read_bytes())
-    body, receipts, size = build_request(data)
+    body, receipts, size = build_request(data, security=args.security)
     reply = request(os.environ["GATEWAY"], os.environ["CI_KEY"], body)
     report = render(data, decode(reply, receipts, size))
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:

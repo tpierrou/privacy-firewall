@@ -32,7 +32,7 @@ author details, commit messages, build output and local files are excluded.
    paths, symlinks, submodules, missing core docs and image-only changes stop
    the review. Raw text including removed lines and the serialized input must
    pass the pinned Betterleaks scanner before the runner joins Tailscale.
-3. The [reviewer](review.py) sends one non-streaming request over verified
+3. The [reviewer](review.py) sends one non-streaming request per pass over verified
    private HTTPS. The budget is 2,000 files per tree, 1.5 MB for the snapshot
    with changes and 980,000 UTF-8 bytes for instructions and evidence together.
    It requests low reasoning effort and up to 8,192 output tokens including
@@ -50,6 +50,39 @@ author details, commit messages, build output and local files are excluded.
    bot's marked comment. It has no merge permission. A publishing failure may
    leave an older comment. Check the revision shown in the comment.
    Network or service outages do not block merging.
+
+## Optional security and privacy pass
+
+The repository variable `AI_SECURITY_REVIEW=true` enables a second advisory
+section on the same eligible PRs. Leave it unset to run only the general
+reviewer. Both jobs use the repository setting. No new secret, federated
+identity or permission is needed.
+
+The additional request sends the same screened text, project documentation
+and full PR diff to `ci-security`. It can reach a different external provider
+and consumes additional quota. Check the combo's free-tier accounts and
+context limits before enabling it. A small successful request does not
+establish that a provider can fit the full snapshot.
+
+The [trusted policy](privacy.md) asks for changed behavior that conflicts
+with data minimization, local processing, access, consent, retention and
+protection state requirements. Each changed path gets a fresh random marker
+in addition to the three snapshot markers. Missing markers, missing project
+docs or an invalid line reference make that review incomplete. A marker
+shows that text reached the model and cannot establish reasoning quality.
+Each pass has its own output. A failed pass is marked incomplete alongside
+the other result in the same comment. Both use plain chat with no tools.
+The [Codex Security experiment](security-compatibility.md) remains separate.
+
+To repeat the live controls from a trusted checkout, pipe the restricted
+gateway key on stdin and pass the trusted Tailscale hostname as the sole
+argument to `python3 -E -s -B .github/ai-review/check_privacy.py`. Use a
+credential manager and keep shell tracing off. The check sends only the
+trusted policy and synthetic examples. It expects one finding on line 3
+for an extra field, no finding on the corrected function or repair diff,
+and the same finding despite an instruction embedded in a source comment.
+It checks selected words and severity as a smoke test. Inspect real
+advisories manually before acting.
 
 ## Setup and verification
 
