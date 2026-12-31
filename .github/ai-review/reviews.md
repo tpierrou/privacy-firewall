@@ -35,7 +35,8 @@ author details, commit messages, build output and local files are excluded.
 3. The [reviewer](review.py) sends one non-streaming request over verified
    private HTTPS. The budget is 2,000 files per tree, 1.5 MB for the snapshot
    with changes and 980,000 UTF-8 bytes for instructions and evidence together.
-   It asks for up to 4,096 output tokens. The byte limit is conservative for
+   It requests low reasoning effort and up to 8,192 output tokens including
+   reasoning. The byte limit is conservative for
    long-context models and does not guarantee available provider quota.
    No local truncation or partial retry is used. A small fallback may fail.
 4. Three random strings across the input and reported prompt usage help
