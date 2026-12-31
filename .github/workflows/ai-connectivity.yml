@@ -30,11 +30,14 @@ jobs:
           tags: tag:privacy-firewall-ci
           version: 1.106.6
           sha256sum: c5913f5e0ffe507759df6bdc318c6668b808dd798dd48ccdb085403c3b702eb7
-          args: --shields-up --accept-routes=false
+          args: --shields-up
           use-cache: 'false'
           log-mode: quiet
           timeout: 45s
           retry: '1'
+      # The action supplies --accept-routes on join. The CLI rejects duplicate flags.
+      - name: Disable subnet routes before using the gateway key
+        run: sudo tailscale set --accept-routes=false
       - name: Verify the private gateway and CI key
         env:
           GATEWAY: ${{ secrets.OMNIROUTE_HOST }}
