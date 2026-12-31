@@ -21,6 +21,8 @@ class PrivacyTests(unittest.TestCase):
         body = json.loads(raw)
         system, user = body["messages"]
         self.assertEqual(body["model"], "ci-security")
+        self.assertEqual(body["reasoning_effort"], "high")
+        self.assertEqual(body["max_tokens"], 8192)
         self.assertNotIn("tools", body)
         self.assertNotIn(controls.INJECTION, system["content"])
         self.assertEqual(system["content"], (review.ROOT / "privacy.md").read_text())
@@ -33,6 +35,7 @@ class PrivacyTests(unittest.TestCase):
         self.assertEqual(json.dumps(self.data), original)
         general, marks, _ = review.build_request(self.data)
         self.assertEqual(json.loads(general)["model"], "ci-review")
+        self.assertEqual(json.loads(general)["reasoning_effort"], "low")
         self.assertEqual(len(marks), 3)
 
     def test_missing_source_or_policy_context_stops_submission(self):

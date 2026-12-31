@@ -35,7 +35,7 @@ def build_request(data, *, security=False):
     body = {
         # Reasoning and the final JSON share this allowance on Gemini.
         "model": model, "stream": False, "max_tokens": 8192,
-        "reasoning_effort": "low",
+        "reasoning_effort": "high" if security else "low",
         "response_format": {"type": "json_object"},
         "messages": [
             {"role": "system", "content": policy},

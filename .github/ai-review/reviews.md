@@ -35,8 +35,10 @@ author details, commit messages, build output and local files are excluded.
 3. The [reviewer](review.py) sends one non-streaming request per pass over verified
    private HTTPS. The budget is 2,000 files per tree, 1.5 MB for the snapshot
    with changes and 980,000 UTF-8 bytes for instructions and evidence together.
-   It requests low reasoning effort and up to 8,192 output tokens including
-   reasoning. The byte limit is conservative for
+   Each pass requests up to 8,192 output tokens including reasoning. The
+   general reviewer requests low effort to leave room for findings across
+   many topics. The privacy reviewer requests high effort for its narrower
+   set of contracts. The byte limit is conservative for
    long-context models and does not guarantee available provider quota.
    No local truncation or partial retry is used. A small fallback may fail.
 4. Three random strings across the input and reported prompt usage help
@@ -51,18 +53,19 @@ author details, commit messages, build output and local files are excluded.
    leave an older comment. Check the revision shown in the comment.
    Network or service outages do not block merging.
 
-## Optional security and privacy pass
+## Security and privacy pass
 
 The repository variable `AI_SECURITY_REVIEW=true` enables a second advisory
-section on the same eligible PRs. Leave it unset to run only the general
-reviewer. Both jobs use the repository setting. No new secret, federated
+section on the same eligible PRs. Set it to `false` or remove it to pause
+the second pass. Both jobs use the repository setting. No new secret, federated
 identity or permission is needed.
 
 The additional request sends the same screened text, project documentation
 and full PR diff to `ci-security`. It can reach a different external provider
-and consumes additional quota. Check the combo's free-tier accounts and
-context limits before enabling it. A small successful request does not
-establish that a provider can fit the full snapshot.
+and consumes additional quota. Keep Gemini 3.5 Flash-Lite first in
+`ci-security`. The [controlled PR](https://github.com/tpierrou/privacy-firewall/pull/18)
+needed about 235,000 input tokens. The Groq routes rejected requests of
+that size. Check free-tier quotas and context limits before changing routes.
 
 The [trusted policy](privacy.md) asks for changed behavior that conflicts
 with data minimization, local processing, access, consent, retention and
