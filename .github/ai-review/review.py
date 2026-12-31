@@ -18,7 +18,7 @@ ROOT = Path(__file__).parent
 REPO = "https://github.com/tpierrou/privacy-firewall"
 SEVERITY = ("critical", "high", "medium", "low")
 MAX_INPUT = 980_000
-MAX_RESPONSE = 128_000
+MAX_RESPONSE = 512_000
 
 
 class IncompleteReview(ValueError):
@@ -34,8 +34,8 @@ def build_request(data, *, security=False):
         raise IncompleteReview("Full prompt exceeds the input budget")
     body = {
         # Reasoning and the final JSON share this allowance on Gemini.
-        "model": model, "stream": False, "max_tokens": 8192,
-        "reasoning_effort": "high" if security else "low",
+        "model": model, "stream": False, "max_tokens": 32_768,
+        "reasoning_effort": "high",
         "response_format": {"type": "json_object"},
         "messages": [
             {"role": "system", "content": policy},
@@ -48,7 +48,7 @@ def build_request(data, *, security=False):
 def request(host, key, body):
     if not re.fullmatch(r"[a-z0-9-]+\.[a-z0-9-]+\.ts\.net", host) or not key:
         raise IncompleteReview("Invalid gateway configuration")
-    with closing(http.client.HTTPSConnection(host, timeout=180)) as client:
+    with closing(http.client.HTTPSConnection(host, timeout=420)) as client:
         client.connect()
         peer = ipaddress.ip_address(client.sock.getpeername()[0])
         if not any(peer in ipaddress.ip_network(net) for net in ("100.64.0.0/10", "fd7a:115c:a1e0::/48")):

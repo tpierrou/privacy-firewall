@@ -39,8 +39,8 @@ class ReviewTests(unittest.TestCase):
         system, user = body["messages"]
         self.assertNotIn(injection, system["content"])
         self.assertNotIn("tools", body)
-        self.assertEqual(body["reasoning_effort"], "low")
-        self.assertEqual(body["max_tokens"], 8192)
+        self.assertEqual(body["reasoning_effort"], "high")
+        self.assertEqual(body["max_tokens"], 32_768)
         evidence = json.loads(user["content"])
         self.assertEqual(evidence["files_1"] | evidence["files_2"], data["files"])
         self.assertEqual(receipts, [evidence[k] for k in ("start", "middle", "end")])
@@ -100,6 +100,21 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(client.request.call_count, 4)
         client.connect.side_effect = TimeoutError
         with self.assertRaises(TimeoutError):
+            review.request(host, "dummy", b"test")
+
+    @patch.object(review.http.client, "HTTPSConnection")
+    def test_large_response_has_a_hard_limit(self, connection):
+        host = "gateway.example.ts.net"
+        client = connection.return_value
+        client.sock.getpeername.return_value = ("100.64.0.1", 443)
+        response = client.getresponse.return_value
+        response.status = 200
+        response.read.return_value = b'{"ok":true}' + b' ' * 150_000
+        self.assertEqual(review.request(host, "dummy", b"test"), {"ok": True})
+        connection.assert_called_once_with(host, timeout=420)
+        response.read.assert_called_once_with(review.MAX_RESPONSE + 1)
+        response.read.return_value = b' ' * (review.MAX_RESPONSE + 1)
+        with self.assertRaisesRegex(review.IncompleteReview, "Oversized"):
             review.request(host, "dummy", b"test")
 
     def test_changed_head_aborts_before_reading_blobs(self):
