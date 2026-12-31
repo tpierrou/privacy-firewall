@@ -1,0 +1,138 @@
+"""Submit one screened snapshot to OmniRoute and render a bounded advisory."""
+
+import http.client
+import ipaddress
+import json
+import os
+import re
+import secrets
+import subprocess
+import textwrap
+from contextlib import closing
+from pathlib import Path
+from urllib.parse import quote
+
+from context import scan
+
+ROOT = Path(__file__).parent
+REPO = "https://github.com/tpierrou/privacy-firewall"
+SEVERITY = ("critical", "high", "medium", "low")
+MAX_INPUT = 980_000
+MAX_RESPONSE = 128_000
+
+
+def build_request(data):
+    files = list(data["files"].items())
+    split = len(files) // 2
+    receipts = [secrets.token_hex(5) for _ in range(3)]
+    payload = {
+        "start": receipts[0],
+        "files_1": dict(files[:split]),
+        "middle": receipts[1],
+        "files_2": dict(files[split:]),
+        "images_omitted": data["images_omitted"],
+        "changes": data["changes"],
+        "end": receipts[2],
+    }
+    policy = (ROOT / "instructions.md").read_text(encoding="utf-8")
+    evidence = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    size = len(policy.encode()) + len(evidence.encode())
+    if size > MAX_INPUT:
+        raise ValueError("Full prompt exceeds budget")
+    body = {
+        "model": "ci-review", "stream": False, "max_tokens": 4096,
+        "response_format": {"type": "json_object"},
+        "messages": [
+            {"role": "system", "content": policy},
+            {"role": "user", "content": evidence},
+        ],
+    }
+    return json.dumps(body, ensure_ascii=False).encode(), receipts, size
+
+
+def request(host, key, body):
+    if not re.fullmatch(r"[a-z0-9-]+\.[a-z0-9-]+\.ts\.net", host) or not key:
+        raise ValueError("Invalid gateway configuration")
+    with closing(http.client.HTTPSConnection(host, timeout=180)) as client:
+        client.connect()
+        peer = ipaddress.ip_address(client.sock.getpeername()[0])
+        if not any(peer in ipaddress.ip_network(net) for net in ("100.64.0.0/10", "fd7a:115c:a1e0::/48")):
+            raise ValueError("Unexpected peer")
+        client.request("POST", "/v1/chat/completions", body,
+                       {"Authorization": "Bearer " + key, "Content-Type": "application/json"})
+        response = client.getresponse()
+        if response.status != 200:
+            print(f"Gateway returned HTTP {response.status}.")
+            raise ValueError("Review unavailable")
+        raw = response.read(MAX_RESPONSE + 1)
+        if len(raw) > MAX_RESPONSE:
+            raise ValueError("Oversized response")
+        return json.loads(raw)
+
+
+def decode(response, receipts, size):
+    choice = response["choices"][0]
+    message = choice["message"]
+    if choice["finish_reason"] != "stop" or message.get("tool_calls") or message.get("refusal"):
+        raise ValueError("Incomplete response")
+    # A coarse truncation check for this codebase, not an exact tokenizer.
+    tokens = response["usage"]["prompt_tokens"]
+    if type(tokens) is not int or tokens < size // 6:
+        raise ValueError("Unexpectedly small input")
+    print(f"Gateway reported {tokens} input tokens for {size} prompt bytes.")
+    result = json.loads(message["content"])
+    if result["receipts"] != receipts or result["complete"] is not True:
+        raise ValueError("Missing context")
+    findings = result["findings"]
+    if not isinstance(findings, list) or len(findings) > 8:
+        raise ValueError("Invalid finding count")
+    return findings
+
+
+def prose(value):
+    if not isinstance(value, str) or not value.strip() or len(value) > 400 or not value.isprintable():
+        raise ValueError("Invalid finding text")
+    if re.search(r"@|://|www\.|<!--", value, re.I):
+        raise ValueError("Unexpected link or mention")
+    # Model text is always an indented code block, never Markdown or HTML.
+    return "\n".join("    " + line for line in textwrap.wrap(value, width=88))
+
+
+def render(data, findings):
+    count = len(data["files"])
+    images = len(data["images_omitted"])
+    lines = [f"Submitted **{count} text files** and the PR changes. Omitted {images} PNG images."]
+    if not findings:
+        lines.append("No actionable findings reported. This is not a security guarantee.")
+    for item in findings:
+        severity, path = item["severity"], item["path"]
+        side, line = item["side"], item["line"]
+        if severity not in SEVERITY or side not in ("added", "removed") or type(line) is not int:
+            raise ValueError("Invalid finding")
+        if not any(n == line for n, _ in data["changes"][path][side]):
+            raise ValueError("Not a changed line")
+        sha = data["commit"] if side == "added" else data["base"]
+        url = f"{REPO}/blob/{sha}/{quote(path)}#L{line}"
+        lines.append(f"**{severity.upper()}** · [`{path}:{line}`]({url}) ({side})")
+        lines.append(prose(item["issue"]))
+        lines.append("Suggested fix\n\n" + prose(item["fix"]))
+    report = "\n\n".join(lines)
+    scan(report.encode())
+    return report
+
+
+def main():
+    data = json.loads(Path(os.environ["RUNNER_TEMP"], "review.json").read_bytes())
+    body, receipts, size = build_request(data)
+    reply = request(os.environ["GATEWAY"], os.environ["CI_KEY"], body)
+    report = render(data, decode(reply, receipts, size))
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+        print("report=" + json.dumps(report), file=output)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, TypeError, IndexError, RecursionError,
+            http.client.HTTPException, subprocess.SubprocessError) as error:
+        raise SystemExit(f"Review incomplete ({type(error).__name__}). No model text logged.") from None
