@@ -35,10 +35,11 @@ author details, commit messages, build output and local files are excluded.
 3. The [reviewer](review.py) sends one non-streaming request per pass over verified
    private HTTPS. The budget is 2,000 files per tree, 1.5 MB for the snapshot
    with changes and 980,000 UTF-8 bytes for instructions and evidence together.
-   Each pass requests up to 8,192 output tokens including reasoning. The
-   general reviewer requests low effort to leave room for findings across
-   many topics. The privacy reviewer requests high effort for its narrower
-   set of contracts. The byte limit is conservative for
+   Both passes request high reasoning effort and up to 32,768 output tokens
+   each, including reasoning. Each response is limited to 512,000 bytes and
+   eight findings. The socket timeout is 420 seconds. GitHub allows eight
+   minutes per pass and 20 minutes for setup and both sequential passes.
+   The input byte limit is conservative for
    long-context models and does not guarantee available provider quota.
    No local truncation or partial retry is used. A small fallback may fail.
 4. Three random strings across the input and reported prompt usage help

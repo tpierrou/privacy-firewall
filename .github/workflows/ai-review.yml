@@ -27,7 +27,7 @@ jobs:
       !startsWith(github.head_ref, 'dependabot/')
     environment: ai-review
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 20
     continue-on-error: true
     permissions:
       contents: read
@@ -71,7 +71,7 @@ jobs:
         id: ready
       - name: Request a full-context review
         id: model
-        timeout-minutes: 4
+        timeout-minutes: 8
         env:
           GATEWAY: ${{ secrets.OMNIROUTE_HOST }}
           CI_KEY: ${{ secrets.OMNIROUTE_API_KEY }}
@@ -81,7 +81,7 @@ jobs:
         if: >-
           !cancelled() && steps.ready.outcome == 'success' &&
           env.AI_SECURITY_REVIEW == 'true'
-        timeout-minutes: 4
+        timeout-minutes: 8
         env:
           GATEWAY: ${{ secrets.OMNIROUTE_HOST }}
           CI_KEY: ${{ secrets.OMNIROUTE_API_KEY }}
